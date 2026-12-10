@@ -1,0 +1,593 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   D:\zero-downtime-pk-migration
+
+
+❯ /rename critique 
+  ⎿  Session renamed to: critique
+
+❯ Below is my draft plan. I prepared it in a planning session with AI help and  
+  reviewed it myself.                                                           
+  Critique it hard. Don't rewrite it.                                           
+  <plan>                                                                        
+  0 Prep: disk headroom ~2x table, no long txns, monitoring, backup. All DDL:   
+  lock_timeout 2s + retry.                                                      
+  1 ADD COLUMN orders.uuid uuid (no default, so no rewrite), then SET DEFAULT   
+  uuidv7() for new rows.                                                        
+    ADD COLUMN order_items.order_uuid uuid.                                     
+  2 BEFORE INSERT OR UPDATE OF order_id trigger on order_items fills order_uuid 
+  from orders.                                                                  
+  3a Backfill orders in 5k-row id batches, COMMIT per batch, sleep 50ms,        
+  resumable (uuid IS NULL).                                                     
+     uuidv7(created_at - clock_timestamp()) so the UUID carries the original    
+  creation time.                                                                
+  3b Backfill order_items.order_uuid by join, same batching, after 3a.          
+  4 CREATE UNIQUE INDEX CONCURRENTLY on orders(uuid) and orders(id); index on   
+  order_items(order_uuid).                                                      
+    Built after backfill so the backfill doesn't maintain them. Invalid index   
+  on failure: drop, retry.                                                      
+  5 NOT NULL: CHECK (uuid IS NOT NULL) NOT VALID -> VALIDATE -> SET NOT NULL    
+  (skips scan) -> drop check.                                                   
+  6 Swap in one txn: LOCK both tables in fixed order; drop old FK and           
+  orders_pkey;                                                                  
+    ADD PRIMARY KEY USING INDEX orders_uuid_uq; ADD UNIQUE USING INDEX          
+  orders_id_uq;                                                                 
+    new FKs (order_uuid and order_id) NOT VALID; commit; VALIDATE both FKs      
+  after.                                                                        
+  7 App: expose uuid, accept id or uuid during transition; legacy id stays      
+  unique + indexed.                                                             
+  8 Contract later: drop trigger, then order_items.order_id; keep orders.id as  
+  legacy key.                                                                   
+  Rollback: steps 1-5 drop new objects; swap reversible via orders_id_uq.       
+  </plan>                                                                       
+  Act as a senior Postgres DBA. Check: lock level of each step, table rewrites, 
+  FK handling,                                                                  
+  new rows during backfill, the swap, rollback, CDC/replicas, bloat and WAL.    
+  Output: table | step | issue | severity | why | PG 18 docs link |, max 12     
+  rows.                                                                         
+  If unsure, say "unsure", don't guess.                                         
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\athar\.claude\plans\pasted-content-id-f033-below-is
+     -glittery-dolphin.md · /plan to edit
+     Critique of draft migration plan (bigint → UUID PK)
+
+     Context
+
+     The user asked for a hard critique of the draft plan. This is a review
+     only: no repo files change. Docs links are to PostgreSQL 18. Anything not
+     checked against the docs is marked unsure.
+
+     Findings
+
+     #: 1
+     Step: 2, 3b, 5
+     Issue: order_items.order_uuid can end up NULL and nothing catches it
+     Sev: High
+     Why: Under READ COMMITTED the trigger can read orders.uuid as NULL
+       while a 3a batch is still uncommitted. Items for not-yet-backfilled
+       orders get NULL. If 3b has already passed that range, the NULL stays.
+       Step 5 only applies NOT NULL to orders.uuid. Fix: a final sweep plus
+       the same NOT NULL steps on order_items.order_uuid.
+     PG 18 docs:
+     https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED
+     ────────────────────────────────────────
+     #: 2
+     Step: 3a/3b
+     Issue: Backfill rewrites every row: about 2x heap bloat plus index
+       churn
+     Sev: High
+     Why: With fillfactor 100, few updates can be HOT, so most also add
+       entries to every existing index. 500M dead tuples depend on
+       autovacuum keeping up. Plan for a manual VACUUM between chunks and a
+       fillfactor or cost-limit review.
+     PG 18 docs: https://www.postgresql.org/docs/18/storage-hot.html ·
+       https://www.postgresql.org/docs/18/routine-vacuuming.html
+     ────────────────────────────────────────
+     #: 3
+     Step: 0, 3
+     Issue: WAL volume and disk are under-sized ("~2x table" covers the heap
+       only)
+     Sev: High
+     Why: Full-page images after each checkpoint inflate WAL. Disk also
+       needs room for new indexes (uuid, duplicate id, order_uuid) and WAL
+       held by replication slots. A lagging slot holds WAL without limit
+       unless max_slot_wal_keep_size is set.
+     PG 18 docs: https://www.postgresql.org/docs/18/runtime-config-wal.html#GUC-
+     FULL-PAGE-WRITES
+       ·
+       https://www.postgresql.org/docs/18/runtime-config-replication.html#GUC-MA
+     X-SLOT-WAL-KEEP-SIZE
+     ────────────────────────────────────────
+     #: 4
+     Step: 1, 6 (CDC)
+     Issue: The plan doesn't cover CDC or logical replication
+     Sev: High
+     Why: (a) DDL is not replicated, so subscriber tables need the columns
+       first. (b) The swap changes REPLICA IDENTITY DEFAULT from id to uuid,
+       which changes the CDC message key, and with it consumer partitioning
+       and compaction. (c) The backfill sends about 500M UPDATE events
+       downstream. Consider REPLICA IDENTITY USING INDEX orders_id_uq
+       through the transition.
+     PG 18 docs:
+     https://www.postgresql.org/docs/18/logical-replication-restrictions.html
+       ·
+       https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REP
+     LICA-IDENTITY
+     ────────────────────────────────────────
+     #: 5
+     Step: 2 (CDC)
+     Issue: The trigger doesn't fire on logical-replication subscribers by
+       default
+     Sev: Med
+     Why: The apply worker runs with session_replication_role = replica, so
+       ordinary triggers are skipped. The subscriber needs ENABLE ALWAYS
+       TRIGGER, or it gets order_uuid from the publisher (column in the
+       publication).
+     PG 18 docs: https://www.postgresql.org/docs/18/sql-altertable.html
+       (ENABLE REPLICA/ALWAYS TRIGGER)
+     ────────────────────────────────────────
+     #: 6
+     Step: Rollback
+     Issue: "Swap reversible via orders_id_uq" is probably wrong
+     Sev: High
+     Why: After step 6, orders_id_uq belongs to a UNIQUE constraint, and the
+       order_id FK depends on it. Unsure: whether ADD PRIMARY KEY USING
+       INDEX refuses an index that already belongs to a constraint. I
+       believe it does. If so, rollback needs a fresh CIC on id (hours) plus
+       another swap. Build a spare index ahead of time or drop the claim.
+       Rollback after step 7 (uuids given out externally) is one-way.
+     PG 18 docs: https://www.postgresql.org/docs/18/sql-altertable.html
+       (table_constraint_using_index)
+     ────────────────────────────────────────
+     #: 7
+     Step: 6
+     Issue: Does orders.id stay NOT NULL after orders_pkey is dropped?
+     Sev: Med
+     Why: Unsure: PG 18 now stores NOT NULL constraints in the catalog, and
+       I haven't checked what a PK drop does to them. If id becomes
+       nullable, orders_id_uq allows NULLs, so the legacy key loses its
+       guarantee. Check in the demo with \d orders after the swap.
+     PG 18 docs: https://www.postgresql.org/docs/18/release-18.html ·
+       https://www.postgresql.org/docs/18/sql-altertable.html
+     ────────────────────────────────────────
+     #: 8
+     Step: 5
+     Issue: The CHECK → VALIDATE → SET NOT NULL route may be unnecessary in
+       PG 18
+     Sev: Low
+     Why: PG 18 adds NOT NULL ... NOT VALID plus VALIDATE CONSTRAINT.
+       Unsure: whether ADD PRIMARY KEY accepts the result without a rescan.
+       The current route is documented to skip the scan, so it's the safe
+       choice. Keep it, but note why.
+     PG 18 docs: https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTE
+     RTABLE-DESC-SET-DROP-NOT-NULL
+     ────────────────────────────────────────
+     #: 9
+     Step: 4
+     Issue: CIC with lock_timeout 2s and the retry rule
+     Sev: Med
+     Why: CIC takes SHARE UPDATE EXCLUSIVE, scans the table twice and waits
+       for older transactions. It can't run in a transaction block, so the
+       runner must not use psql -1. Unsure: whether lock_timeout cancels
+       CIC's waits for older transactions. If it does, a 2s timeout can
+       leave an invalid index after hours of work. Give CIC its own larger
+       timeout.
+     PG 18 docs: https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CRE
+     ATEINDEX-CONCURRENTLY
+     ────────────────────────────────────────
+     #: 10
+     Step: 3a
+     Issue: uuidv7(created_at - clock_timestamp()) has edge cases
+     Sev: Med
+     Why: A NULL created_at gives a NULL shift. Unsure: whether that returns
+       NULL (strict function). If it does, the uuid IS NULL loop never ends.
+       The UUID also reveals the creation time if it becomes the public id.
+       Monotonic ordering is only guaranteed within one session.
+     PG 18 docs: https://www.postgresql.org/docs/18/functions-uuid.html
+     ────────────────────────────────────────
+     #: 11
+     Step: 3, 6 (replicas)
+     Issue: Physical replicas: lag and query cancels
+     Sev: Med
+     Why: The fixed 50ms sleep ignores replica lag. Throttle on
+       pg_stat_replication.replay_lag instead. Replayed ACCESS EXCLUSIVE
+       locks (steps 1, 5, 6, 8) conflict with standby queries, which get
+       cancelled after max_standby_streaming_delay.
+     PG 18 docs:
+     https://www.postgresql.org/docs/18/hot-standby.html#HOT-STANDBY-CONFLICT
+     ────────────────────────────────────────
+     #: 12
+     Step: 1, 5, 6
+     Issue: Lock queueing and the details of the swap
+     Sev: Med
+     Why: Every ACCESS EXCLUSIVE request blocks all later readers while it
+       waits, so each 2s retry can stall traffic for 2s. Use a lower timeout
+       (200–500ms) with jittered retries. In step 6: copy the old FK's ON
+       DELETE/UPDATE actions to both new FKs. Two FKs mean two RI lookups
+       per insert. VALIDATE takes SHARE UPDATE EXCLUSIVE on order_items and
+       ROW SHARE on orders.
+     PG 18 docs: https://www.postgresql.org/docs/18/explicit-locking.html ·
+       https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-LOCK-TI
+     MEOUT
+
+     What's already right (no change needed)
+
+     - Step 1 ADD COLUMN without a default does not rewrite the table, and SET 
+       DEFAULT only affects new rows (ALTER TABLE docs).
+     - Building indexes after the backfill and doing NOT VALID FKs followed by
+       VALIDATE is the standard non-blocking approach.
+
+     Verification (for the user to run on the 100k demo)
+
+     - Rows 1, 6, 7, 9, 10: each one can be checked in a few seconds on 100k
+       rows. Run them before the doc relies on these claims.
+
+● The critique is the table you just approved; I changed no repo files. It's 12
+  rows: 5 High, 6 Medium, 1 Low. Four of them include points I didn't check
+  against the docs and marked unsure.
+
+  Most urgent (High):
+  - #1: order_items.order_uuid can stay NULL and nothing catches it. The trigger
+    can read an order whose backfill hasn't committed yet, and step 5 never
+    adds NOT NULL to this column.
+  - #6: The rollback claim is probably wrong. After the swap, orders_id_uq
+    already belongs to a constraint, so it likely can't be promoted back to the
+    primary key without building a new index (unsure).
+  - #4: CDC isn't covered. The swap changes the CDC message key, DDL isn't
+    replicated to subscribers, and the backfill sends about 500M UPDATE events
+    downstream.
+  - #2, #3: Bloat, WAL and disk. "~2x table" covers the table only, not WAL, the
+    new indexes or WAL held by replication slots.
+
+  Unsure, each checkable in seconds on the 100k demo:
+
+  ┌─────┬────────────────────────────────────────────────────────────────────┐
+  │ Row │                              Question                              │
+  ├─────┼────────────────────────────────────────────────────────────────────┤
+  │ 6   │ Does ADD PRIMARY KEY USING INDEX reject an index that already      │
+  │     │ belongs to a constraint?                                           │
+  ├─────┼────────────────────────────────────────────────────────────────────┤
+  │ 7   │ Does orders.id stay NOT NULL after orders_pkey is dropped in PG    │
+  │     │ 18?                                                                │
+  ├─────┼────────────────────────────────────────────────────────────────────┤
+  │ 9   │ Can lock_timeout cancel CREATE INDEX CONCURRENTLY while it waits   │
+  │     │ for older transactions?                                            │
+  ├─────┼────────────────────────────────────────────────────────────────────┤
+  │ 10  │ Does uuidv7(NULL) return NULL? (Row 8 also has an open question.)  │
+  └─────┴────────────────────────────────────────────────────────────────────┘
+
+  Already right:
+  - Step 1 adds the column with no table rewrite.
+  - Building indexes after the backfill avoids maintaining them during it.
+  - Adding the FKs NOT VALID and validating them afterwards doesn't block
+    writes.
+
+  Choice for you: CLAUDE.md says every DDL sets lock_timeout. For CREATE INDEX 
+  CONCURRENTLY (#9) I'd use a much larger value than the 2s used elsewhere, not
+  drop the timeout. If you agree, that's a decision to record in notes/.
+
+  The full table, with doc links, is in C:\Users\athar\.claude\plans\pasted-cont
+  ent-id-f033-below-is-glittery-dolphin.md.
+
+✻ Crunched for 1m 56s · done 2:51 PM
+
+❯ My verdicts:                                                                  
+  - #1 Partly disagree: 3b only starts after 3a has finished, so every order    
+  already has a committed                                                       
+    uuid when 3b runs, and 3b's "order_uuid IS NULL" scan catches items         
+  inserted during 3a. The real gap                                              
+    is the missing NOT NULL on order_items.order_uuid; I'll add it (CHECK NOT   
+  VALID -> VALIDATE -> SET NOT NULL)                                            
+    as the safety net. Is there still a window I'm missing?                     
+  - #7 I think id stays NOT NULL because it's an identity column. I'll confirm  
+  with \d orders.                                                               
+  - #6, #7, #9, #10: I'll test these in the experiments session instead of      
+  trusting either of us.                                                        
+  - #12 Accept: lock_timeout 500ms with jittered retries for ACCESS EXCLUSIVE   
+  steps; CIC and VALIDATE get                                                   
+    their own longer timeout since their locks don't block writes. New FKs copy 
+  the old ON DELETE action.                                                     
+  - #2, #3, #4, #5, #11 Accept as risks/operations items. CDC: REPLICA IDENTITY 
+  USING INDEX orders_id_uq                                                      
+    during the transition.                                                      
+  - #8 Keep the CHECK route, documented as the version-safe choice.             
+  - #10 COALESCE(created_at, clock_timestamp()) so the loop can't spin; v7      
+  revealing creation time is OK for orders.                                     
+  Answer only #1 and #7, max 6 lines.                                           
+
+● - #1: Yes, one small window is left: a long-running write transaction that
+    crosses the end of 3a. Such a transaction inserts an item while its order's
+    uuid is still uncommitted, so the trigger reads NULL. If it commits only
+    after 3b has scanned that id range, 3b never sees the row, so the NULL
+    stays. Under READ COMMITTED, uncommitted rows are invisible to other
+    sessions:
+    https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED
+  - #1 fix: Add the CHECK NOT VALID first, then run one last order_uuid IS NULL
+    sweep, then VALIDATE. The check stops new NULLs from that point on, so the
+    sweep only has old rows left to fix. Add the check after 3b, never before,
+    or inserts for orders still being backfilled would fail.
+  - #7: That only holds if id really is an identity column. CLAUDE.md only says
+    bigint PK, and a bigserial column is not an identity column. Identity
+    columns are implicitly NOT NULL:
+    https://www.postgresql.org/docs/18/sql-createtable.html (GENERATED … AS
+    IDENTITY).
+  - #7 check: For a non-identity id, I'm still unsure whether NOT NULL survives
+    dropping the PK in PG 18. In your test, look at \d orders and also SELECT 
+    conname, contype FROM pg_constraint WHERE conrelid = 'orders'::regclass;
+    after the swap. You want a contype = 'n' row for id.
+
+✻ Cogitated for 18s · done 2:54 PM
+
+❯ #1 You're right, I missed the long transaction that spans the end of 3a.      
+  Accepted: after 3b, add                                                       
+  CHECK (order_uuid IS NOT NULL) NOT VALID, then a final IS NULL sweep, then    
+  VALIDATE, then SET NOT NULL.                                                  
+  (Adding the CHECK briefly takes ACCESS EXCLUSIVE, so it waits for any open    
+  writer on order_items;                                                        
+  that transaction has committed before the sweep.)                             
+  #7 Fair, CLAUDE.md doesn't say identity. Decision: the demo uses id bigint    
+  GENERATED BY DEFAULT AS                                                       
+  IDENTITY, and I'll still check pg_constraint after the swap.                  
+                                                                                
+  Next: compare this in-place approach with (a) new table + copy + rename and   
+  (b) logical replication                                                       
+  into a new table. Table: option | locks/downtime | complexity | rollback |    
+  when it wins.                                                                 
+  Max 8 lines after the table.                                                  
+
+● Option: In-place (current plan)
+  Locks / downtime: Only short ACCESS EXCLUSIVE locks (ADD COLUMN, CHECK,
+    swap). No pause in writes.
+  Complexity: Medium
+  Rollback: Before the swap you drop the new objects. After it, you need a
+    fresh CREATE INDEX CONCURRENTLY and a reverse swap (#6).
+  When it wins: One primary, a hard deadline, and many objects that depend on
+    orders (views, grants, CDC, publications) that should stay untouched
+  ────────────────────────────────────────
+  Option: (a) New table, copy, rename
+  Locks / downtime: Sync triggers on orders and a batched copy, with no
+    blocking. Cutover takes ACCESS EXCLUSIVE on both tables in one transaction
+    for the rename.
+  Complexity: High. The sync triggers must handle conflicts with the copy
+    (upsert, deletes during the copy). FKs, views, grants, triggers and
+    publications all have to be moved by hand.
+  Rollback: Good, if a reverse trigger keeps the old table in sync: rename
+    back.
+  When it wins: The table is already badly bloated, or the type/layout change
+    is wider than one column, and a compact new table is worth the extra work
+  ────────────────────────────────────────
+  Option: (b) Logical replication into a new DB/cluster
+  Locks / downtime: No locks on the source while copying. Cutover needs a
+    short write pause (wait for zero lag, sync sequences, switch the app).
+  Complexity: High. Two clusters, slot monitoring, DDL and sequences handled
+    by hand.
+  Rollback: Best: replicate back the other way (new → old) after cutover.
+  When it wins: You already plan a blue-green move (version upgrade, new
+    hardware), or the source can't absorb 500M in-place updates
+
+  - (a), FKs: FKs point at a table, not a name (unsure, no doc link). After the
+    rename, order_items would still reference the old table. You'd drop and
+    re-add the FK with NOT VALID inside the cutover transaction. Rename lock:
+    https://www.postgresql.org/docs/18/sql-altertable.html
+  - (b), name matching: Tables match by schema-qualified name, so the target has
+    to be in another database. Extra columns on the subscriber get their
+    default values:
+    https://www.postgresql.org/docs/18/logical-replication-subscription.html
+  - (b), not replicated: PG 18 replicates neither DDL nor sequence values, so
+    the cutover has to set setval by hand:
+    https://www.postgresql.org/docs/18/logical-replication-restrictions.html
+  - (b), backfill timestamps: The subscriber default uuidv7() stamps the copy
+    time, not created_at. Keeping creation time needs an ENABLE ALWAYS trigger
+    on the subscriber.
+  - (b), replica identity: The subscriber needs a unique index on id (or REPLICA
+    IDENTITY FULL, which is slow) to apply UPDATEs and DELETEs:
+    https://www.postgresql.org/docs/18/logical-replication-publication.html
+  - (b), write pause: The cutover pause breaks "writes never stop" unless the
+    app retries.
+  - Recommendation: Keep in-place for the demo and the deadline. In DESIGN.md,
+    list (a) and (b) as alternatives considered.
+
+✻ Sautéed for 26s · done 2:56 PM
+
+❯ Good comparison, I agree: in-place for this task, (a) and (b) as alternatives 
+  in the design doc.                                                            
+  One addition for (a): it ends with a compact table, while in-place leaves     
+  about one table's worth of                                                    
+  dead tuples that plain VACUUM must clean up (no VACUUM FULL), so it costs     
+  disk until then.                                                              
+                                                                                
+  Now write files:                                                              
+  1) notes/plan.md: the plan with every accepted change from this session, each 
+  marked with its                                                               
+     finding number (#1 NOT NULL order and final sweep, #10 COALESCE, #12       
+  lock_timeout 500ms + jittered                                                 
+     retries, CIC/VALIDATE get their own timeout, new FKs copy ON DELETE,       
+  REPLICA IDENTITY on the legacy                                                
+     id index during transition, NOT NULL on order_items.order_uuid).           
+     End it with "To test in experiments": #6 reverse swap, #7 id NOT NULL      
+  after dropping the PK                                                         
+     (pg_constraint), #9 does lock_timeout cancel CIC, #10 uuidv7 with a NULL   
+  shift, volatile default                                                       
+     rewrites the table, ADD PRIMARY KEY USING INDEX timing.                    
+  2) notes/decisions.md: D# accepted | decision | alternatives | why | evidence 
+  (finding # or docs link);                                                     
+     R# rejected or corrected | suggestion | what I decided | why. Record #1 as 
+  a correction of MY                                                            
+     pushback and #7 as a gap in my assumptions.                                
+  3) CLAUDE.md: orders.id is bigint GENERATED BY DEFAULT AS IDENTITY.           
+     Then stop. I'll review and commit.                                         
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Write(notes\plan.md)
+  ⎿  Wrote 96 lines to notes\plan.md
+       1 # Migration plan: orders.id bigint → uuid (in-place)
+       2 
+       3 Finding numbers (#N) refer to the plan critique from 2026-12-10.
+          Decisions are in `decisions.md`.
+       4 Lock-level reference: https://www.postgresql.org/docs/18/explici
+         t-locking.html
+       5 
+       6 ## 0. Prep
+       7 - Disk headroom is needed for more than the heap (#3):
+       8   - about one table's worth of dead tuples from the backfill, un
+     … +89 lines (~6 KB) (ctrl+o to expand)
+
+● Write(notes\decisions.md)
+  ⎿  Wrote 28 lines to notes\decisions.md
+      1 # Decisions
+      2 
+      3 Finding numbers (#N) refer to the plan critique from 2026-12-10,
+        also referenced in `plan.md`.
+      4 
+      5 ## Accepted (D#)
+      6 
+      7 | D# | Decision | Alternatives | Why | Evidence |
+      8 |---|---|---|---|---|
+      9 | D1 | In-place migration (add column, backfill, swap PK) | (a) n
+     … +20 lines (~4 KB) (ctrl+o to expand)
+
+● Update(CLAUDE.md)
+  ⎿  Added 1 line, removed 1 line
+       8 
+       9  ## Assumptions (change only if I agree)
+      10  - PostgreSQL 18, one primary. No replica in the demo; replicas
+          and CDC are covered in the doc.
+      11 -- `orders(id bigint PK, customer_id, status, total_cents, creat
+         -ed_at, updated_at)`                                            
+      11 +- `orders(id bigint GENERATED BY DEFAULT AS IDENTITY PK, custom
+         +er_id, status, total_cents, created_at, updated_at)`           
+      12  - `order_items(id bigint PK, order_id bigint FK -> orders.id, s
+          ku, qty, price_cents)`
+      13  - Writes never stop: inserts, updates, reads by id. Other syste
+          ms store the legacy integer ids.
+      14  - Demo scale: 100k orders for quick runs, 1M for the measured r
+          un.
+
+● I've written all three files and committed nothing. CLAUDE.md says one file at
+  a time, but this message asked for all three, so I did them together.
+
+  - notes/plan.md: the revised steps 0–8 with each accepted change tagged by its
+    #, the rollback section, and the six "To test in experiments" items as
+    checkboxes. It also includes your point that in-place leaves dead tuples for
+    plain VACUUM.
+  - notes/decisions.md: D1–D11 and R1–R4. R1 records your #1 pushback as
+    corrected, and R2 records #7 as a gap in your assumptions.
+  - CLAUDE.md: line 11 now says id bigint GENERATED BY DEFAULT AS IDENTITY PK.
+
+  Things I added that you didn't ask for:
+  - REPLICA IDENTITY placement: I put REPLICA IDENTITY USING INDEX orders_id_uq
+    inside the swap transaction, right after ADD UNIQUE USING INDEX. Setting it
+    after step 4 would also work. I haven't checked whether replica identity
+    survives the index being attached to a constraint, which is why I chose the
+    swap.
+  - Unsure: what lock REPLICA IDENTITY takes on its own. Inside the swap it
+    doesn't matter, because the transaction already holds ACCESS EXCLUSIVE.
+  - Extra decisions:
+    - D10 records #2/#3/#4/#5/#11 as risks and operations items.
+    - D11 records testing #6/#7/#9/#10 rather than trusting either of us.
+    - R3 records #8 (the PG 18 NOT NULL syntax) as rejected.
+    - R4 records #10's creation-time concern as rejected.
+
+    Drop any you don't want.
+  - D1 evidence: it points to "the comparison in this session". There's no file
+    to link yet, so you may want to point it at DESIGN.md once the alternatives
+    section exists.
+
+✻ Sautéed for 1m 22s · done 3:00 PM
+
+※ recap: We're migrating the orders primary key from bigint to UUID with no downtime, and I've written notes/plan.md, notes/decisions.md and the CLAUDE.md identity change. Next, you review those three files and commit them. (turn off recaps in /config)
+
+❯ Two fixes before I commit:                                                    
+  1) R3 is wrong: you didn't suggest NOT NULL ... NOT VALID; you raised it and  
+  recommended keeping                                                           
+     the CHECK route. Remove R3; D5 already covers it.                          
+  2) Step 6.3 turns orders_id_uq into a UNIQUE constraint. If #6 is true, that  
+  blocks the reverse swap.                                                      
+     Add a test: can the new order_id FK reference a plain unique index (no     
+  constraint)? If yes, keep                                                     
+     orders_id_uq as a plain index so rollback can promote it back to PK. Add   
+  it to "To test in                                                             
+     experiments", and mark step 6.3 "depends on this test".                    
+     Only these two edits.                                                      
+
+● Update(notes\decisions.md)
+  ⎿  Removed 1 line
+      24  |---|---|---|---|
+      25  | R1 | My pushback on #1: "3b runs after 3a, so every order has
+           a committed uuid and 3b's IS NULL scan catches all items" | **
+          Corrected (my pushback was wrong):** accepted the final sweep a
+          nd NOT NULL (D4) | A write transaction that is still open at th
+          e end of 3a can insert an item with NULL and commit after 3b ha
+          s scanned past it. 3b can't see uncommitted rows. |
+      26  | R2 | My assumption on #7: "id stays NOT NULL because it's an
+          identity column" | **Gap in my assumptions:** CLAUDE.md only sa
+          id `bigint PK`. Fixed by D9, and the pg_constraint check after
+          the swap stays. | `bigserial` is not an identity column; I'm un
+          sure how PG 18 handles not-null when a PK is dropped |
+      27 -| R3 | AI: use PG 18 `NOT NULL ... NOT VALID` instead of the CH
+         -ECK route (#8) | Rejected; keep the CHECK route (D5) | Unsure w
+         -hether ADD PRIMARY KEY accepts the result without a rescan; the
+         - CHECK route is documented |                                   
+      27  | R4 | AI: UUIDv7 reveals the creation time (#10) | Rejected as
+           a concern for orders | Order creation time is not sensitive he
+          re |
+
+● Update(notes\plan.md)
+  ⎿  Added 3 lines, removed 1 line
+      66  - Statements, in order:
+      67    1. LOCK orders, then order_items (always in this order);
+      68    2. drop the old FK and `orders_pkey`;
+      69 -  3. `ADD PRIMARY KEY USING INDEX orders_uuid_uq` and `ADD CONS
+         -TRAINT orders_id_uq UNIQUE USING INDEX orders_id_uq`;          
+      69 +  3. `ADD PRIMARY KEY USING INDEX orders_uuid_uq` and `ADD CONS
+         +TRAINT orders_id_uq UNIQUE USING INDEX orders_id_uq`           
+      70 +     (**depends on this test:** the FK-to-plain-unique-index it
+         +em in "To test in experiments". If that                        
+      71 +     works, keep `orders_id_uq` as a plain index so rollback ca
+         +n promote it back to PK);                                      
+      72    4. `REPLICA IDENTITY USING INDEX orders_id_uq`, so CDC keys s
+          tay on the legacy id during the
+      73       transition (#4). https://www.postgresql.org/docs/18/sql-al
+          tertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY
+      74    5. new FKs on order_uuid and order_id, both NOT VALID, copyin
+          g the old FK's ON DELETE action (#12);
+
+● Update(notes\plan.md)
+  ⎿  Added 1 line
+      91 
+      92  ## To test in experiments
+      93  - [ ] #6 Reverse swap: does `ADD PRIMARY KEY USING INDEX` accep
+          t an index that already belongs to a constraint?
+      94 +- [ ] #6 Can the new order_id FK reference `orders_id_uq` as a 
+         +plain unique index (no constraint)? If yes, step 6.3 skips `ADD
+         + CONSTRAINT ... UNIQUE USING INDEX` to keep rollback possible. 
+      95  - [ ] #7 Is orders.id still NOT NULL after `orders_pkey` is dro
+          pped? Check `pg_constraint` (contype `n`) and `\d orders`.
+      96  - [ ] #9 Does `lock_timeout` cancel CIC while it waits for olde
+          r transactions? If so, does it leave an invalid index?
+      97  - [ ] #10 What does `uuidv7(NULL::interval)` return: NULL or an
+           error?
+
+● I made both edits and nothing else:
+
+  1. notes/decisions.md: R3 is gone. I didn't renumber, so R4 (the UUIDv7
+     creation-time item) is still called R4. Tell me if you want it renamed R3.
+  2. notes/plan.md:
+     - Step 6.3 is now marked depends on this test, with the "keep orders_id_uq
+       as a plain index" fallback.
+     - I added "#6 Can the new order_id FK reference orders_id_uq as a plain
+       unique index?" to "To test in experiments", next to the reverse-swap
+       test.
+
+  Still uncommitted.
+
+✻ Brewed for 11s · done 3:03 PM
+
+※ recap: We're writing the bigint-to-UUID primary key migration plan, and the updated plan.md, decisions.md and CLAUDE.md are ready but not committed. Next, you review and commit them, then run the "To test in experiments" items on the 100k demo. (turn off recaps in /config)
