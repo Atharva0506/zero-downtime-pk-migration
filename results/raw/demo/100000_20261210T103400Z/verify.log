@@ -1,0 +1,27 @@
+CREATE TABLE
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+ result |                name                 |                              detail                              
+--------+-------------------------------------+------------------------------------------------------------------
+ PASS   | orders.uuid has no NULLs            | 0 NULL
+ PASS   | order_items.order_uuid has no NULLs | 0 NULL
+ PASS   | order_uuid matches orders.uuid      | 0 mismatched
+ PASS   | uuid columns NOT NULL               | order_uuid=true, uuid=true
+ PASS   | PK on orders(uuid)                  | orders_uuid_pkey: PRIMARY KEY (uuid)
+ PASS   | both FKs validated                  | order_items_order_id_fkey=true, order_items_order_uuid_fkey=true
+ PASS   | no INVALID indexes                  | none
+ PASS   | orders.id NOT NULL constraint       | orders_id_not_null
+ PASS   | replica identity = orders_id_uq     | orders_id_uq
+ PASS   | orders_id_uq is a plain index       | no constraint
+(10 rows)
+
+DO
+verify: all checks passed

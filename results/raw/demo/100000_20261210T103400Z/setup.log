@@ -1,0 +1,14 @@
+psql:/demo/seed.sql:11: NOTICE:  table "order_items" does not exist, skipping
+psql:/demo/seed.sql:11: NOTICE:  table "orders" does not exist, skipping
+DROP TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 0 100000
+INSERT 0 200000
+CREATE INDEX
+VACUUM
+ orders | order_items | null_created_at 
+--------+-------------+-----------------
+ 100000 |      200000 |             100
+(1 row)
+

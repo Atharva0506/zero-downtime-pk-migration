@@ -1,0 +1,42 @@
+[10:34:00] run 100000_20261210T103400Z: rows=100000 load=110s batches=20 offset=0.123s
+[10:34:03] seeded: 100000 orders, 200000 items
+[10:34:05] phase baseline
+[10:34:16] phase 01_add_columns
+[10:34:16] phase 02_sync_trigger
+[10:34:17] phase 03a_backfill_orders
+[10:34:21] phase 03b_backfill_items
+[10:34:30] phase 04_indexes
+[10:34:31] phase 05a_not_null_orders
+[10:34:32] phase 05b_not_null_items
+[10:34:33] phase 06_swap
+[10:34:33]   ACCESS EXCLUSIVE held 3.430 ms (before COMMIT)
+[10:34:33] phase 06b_validate_fks
+[10:34:34] phase after
+[10:34:44] phases done; waiting for the load to finish (-T 110)
+number of transactions actually processed: 782257
+number of failed transactions: 0 (0.000%)
+tps = 7112.003474 (without initial connection time)
+ PASS   | orders.uuid has no NULLs            | 0 NULL
+ PASS   | order_items.order_uuid has no NULLs | 0 NULL
+ PASS   | order_uuid matches orders.uuid      | 0 mismatched
+ PASS   | uuid columns NOT NULL               | order_uuid=true, uuid=true
+ PASS   | PK on orders(uuid)                  | orders_uuid_pkey: PRIMARY KEY (uuid)
+ PASS   | both FKs validated                  | order_items_order_id_fkey=true, order_items_order_uuid_fkey=true
+ PASS   | no INVALID indexes                  | none
+ PASS   | orders.id NOT NULL constraint       | orders_id_not_null
+ PASS   | replica identity = orders_id_uq     | orders_id_uq
+ PASS   | orders_id_uq is a plain index       | no constraint
+verify: all checks passed
+phase                start                     end                       duration_s  max_latency_ms  failed_tx  tx_total  min_tx_per_sec
+baseline             2026-12-10T10:34:05.788Z  2026-12-10T10:34:15.971Z  10.184      8.9             0          81784     6810
+01_add_columns       2026-12-10T10:34:16.053Z  2026-12-10T10:34:16.632Z  0.579       3.8             0          6690      6690
+02_sync_trigger      2026-12-10T10:34:16.688Z  2026-12-10T10:34:17.232Z  0.543       31.4            0          13126     6436
+03a_backfill_orders  2026-12-10T10:34:17.295Z  2026-12-10T10:34:21.336Z  4.042       31.4            0          32922     6359
+03b_backfill_items   2026-12-10T10:34:21.395Z  2026-12-10T10:34:30.865Z  9.470       11.0            0          68130     6359
+04_indexes           2026-12-10T10:34:30.924Z  2026-12-10T10:34:31.877Z  0.953       8.0             0          12742     6178
+05a_not_null_orders  2026-12-10T10:34:31.941Z  2026-12-10T10:34:32.538Z  0.596       8.0             0          12603     6178
+05b_not_null_items   2026-12-10T10:34:32.602Z  2026-12-10T10:34:33.173Z  0.570       8.1             0          12577     6152
+06_swap              2026-12-10T10:34:33.230Z  2026-12-10T10:34:33.927Z  0.698       8.1             0          6152      6152
+06b_validate_fks     2026-12-10T10:34:34.016Z  2026-12-10T10:34:34.744Z  0.728       7.9             0          6837      6837
+after                2026-12-10T10:34:34.802Z  2026-12-10T10:34:44.937Z  10.136      26.0            0          78881     6837
+[10:35:54] OK: results/summary.csv, results/swap_lock_held_ms, raw in results/raw/demo/100000_20261210T103400Z

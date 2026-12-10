@@ -1,0 +1,17 @@
+--- try 1 10:34:30
+SET
+ pid | state | age | query 
+-----+-------+-----+-------
+(0 rows)
+
+DO
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+           index            | valid 
+----------------------------+-------
+ orders_uuid_uq             | t
+ order_items_order_uuid_idx | t
+ orders_id_uq               | t
+(3 rows)
+

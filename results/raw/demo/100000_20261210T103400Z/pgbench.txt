@@ -1,0 +1,42 @@
+pgbench (18.7 (Debian 18.7-1.pgdg13+5))
+transaction type: multiple scripts
+scaling factor: 1
+query mode: simple
+number of clients: 8
+number of threads: 2
+maximum number of tries: 1
+duration: 110 s
+number of transactions actually processed: 782257
+number of failed transactions: 0 (0.000%)
+number of serialization failures: 0 (0.000%)
+number of deadlock failures: 0 (0.000%)
+latency average = 1.125 ms
+initial connection time = 11.994 ms
+tps = 7112.003474 (without initial connection time)
+SQL script 1: /demo/load/insert.sql
+ - weight: 50 (targets 50.0% of total)
+ - 390738 transactions (50.0% of total)
+ - number of transactions actually processed: 390738 (tps = 3552.451450)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 1.451 ms
+ - latency stddev = 0.378 ms
+SQL script 2: /demo/load/update.sql
+ - weight: 30 (targets 30.0% of total)
+ - 234644 transactions (30.0% of total)
+ - number of transactions actually processed: 234644 (tps = 2133.300109)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 1.175 ms
+ - latency stddev = 0.318 ms
+SQL script 3: /demo/load/select.sql
+ - weight: 20 (targets 20.0% of total)
+ - 156270 transactions (20.0% of total)
+ - number of transactions actually processed: 156270 (tps = 1420.751470)
+ - number of failed transactions: 0 (0.000%)
+ - number of serialization failures: 0 (0.000%)
+ - number of deadlock failures: 0 (0.000%)
+ - latency average = 0.186 ms
+ - latency stddev = 0.040 ms

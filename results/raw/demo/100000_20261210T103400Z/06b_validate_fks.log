@@ -1,0 +1,11 @@
+--- try 1 10:34:34
+SET
+ALTER TABLE
+ALTER TABLE
+DO
+           conname           | convalidated 
+-----------------------------+--------------
+ order_items_order_id_fkey   | t
+ order_items_order_uuid_fkey | t
+(2 rows)
+
