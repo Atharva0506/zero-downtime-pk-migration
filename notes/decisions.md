@@ -22,6 +22,8 @@ Finding numbers (#N) refer to the plan critique from 2026-12-10, also referenced
 | D14 | #10 confirmed: uuidv7 is STRICT, so the COALESCE in D6 stays | — | `uuidv7(NULL::interval)` returns NULL; `proisstrict = t` | #10; E2; https://www.postgresql.org/docs/18/functions-uuid.html |
 | D15 | Treat the swap as metadata-only: ACCESS EXCLUSIVE held ~2 ms at 1M rows and not expected to grow with table size; confirm in the demo | — | No scan in the swap: uuid is already NOT NULL, the FKs are NOT VALID | E3; https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX |
 
+| D16 | Schema assumption added during the build: the demo seeds an index on `order_items(order_id)` | Leave it out (CLAUDE.md schema lists no secondary indexes) | Production would have it; without it, reads of items by order id and ON DELETE CASCADE deletes scan order_items and distort the latency numbers | `demo/seed.sql` |
+
 ## Rejected or corrected (R#)
 
 | R# | Suggestion | What I decided | Why |

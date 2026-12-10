@@ -9,6 +9,10 @@ services:
     # not /var/lib/postgresql/data as in <=17.
     volumes:
       - pgdata:/var/lib/postgresql
+      # Scripts (seed, load, migration) read by psql/pgbench inside the container.
+      - ./:/demo:ro
+      # pgbench aggregate logs and psql output land directly in the repo's results/.
+      - ../results:/results
     # log_lock_waits logs any lock wait longer than deadlock_timeout (100ms here).
     command: ["postgres", "-c", "log_lock_waits=on", "-c", "deadlock_timeout=100ms"]
 
