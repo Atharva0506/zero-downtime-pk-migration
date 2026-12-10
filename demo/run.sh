@@ -16,7 +16,9 @@ BACKFILL_SLEEP=${BACKFILL_SLEEP:-0.5}
 IDLE_PHASE_S=10
 MAX_TRIES=10
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# pwd -W (Git Bash): D:/... instead of /d/..., because MSYS_NO_PATHCONV=1 stops Git Bash from
+# converting /d/... for docker.exe, which would then read it as D:\d\... Plain pwd elsewhere.
+ROOT="$(cd "$(dirname "$0")/.." && { pwd -W 2>/dev/null || pwd; })"
 RUN_ID="${ROWS}_$(date -u +%Y%m%dT%H%M%SZ)"
 RAW="$ROOT/results/raw/demo/$RUN_ID"      # host path
 RAW_CT="/results/raw/demo/$RUN_ID"        # same directory inside the container
