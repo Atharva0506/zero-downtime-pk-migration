@@ -1,0 +1,13 @@
+--- try 1 11:18:55
+SET
+DO
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+           index            | valid 
+----------------------------+-------
+ orders_uuid_uq             | t
+ order_items_order_uuid_idx | t
+ orders_id_uq               | t
+(3 rows)
+

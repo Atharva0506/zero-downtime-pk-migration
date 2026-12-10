@@ -1,0 +1,22 @@
+--- try 1 11:18:41
+SET
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi   | done 
+---------+--------+------
+  100000 | 150887 | f
+(1 row)
+
+--- try 1 11:18:43
+SET
+CREATE TABLE
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE PROCEDURE
+CALL
+ last_id |   hi   | done 
+---------+--------+------
+  150887 | 150887 | t
+(1 row)
+

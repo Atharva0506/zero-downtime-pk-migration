@@ -1,0 +1,17 @@
+--- try 1 11:18:57
+SET
+DO
+BEGIN
+LOCK TABLE
+LOCK TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/demo/migration/06_swap.sql:44: NOTICE:  00000: ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "orders_uuid_uq" to "orders_uuid_pkey"
+LOCATION:  ATExecAddIndexConstraint, tablecmds.c:10393
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+COMMIT
+swap_lock_held_ms=3.745
+swap_lock_held_incl_commit_ms=7.146
