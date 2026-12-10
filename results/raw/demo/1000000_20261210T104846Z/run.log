@@ -1,0 +1,8 @@
+[10:48:47] run 1000000_20261210T104846Z: rows=1000000 load=480s batches=2 offset=0.116s
+[10:49:03] seeded: 1000000 orders, 2000000 items
+[10:49:05] phase baseline
+[10:49:15] phase 01_add_columns
+[10:49:16] phase 02_sync_trigger
+[10:49:17] phase 03a_backfill_orders
+[10:52:33] phase 03b_backfill_items
+[11:01:15] FAIL: load ended during 03b_backfill_items; raise LOAD_SECONDS (now 480)

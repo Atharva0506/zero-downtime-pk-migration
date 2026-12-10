@@ -1,0 +1,13 @@
+SET
+DO
+BEGIN
+LOCK TABLE
+LOCK TABLE
+ALTER TABLE
+ALTER TABLE
+psql:/demo/migration/99_rollback_swap.sql:41: NOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "orders_id_uq" to "orders_pkey"
+ALTER TABLE
+ALTER TABLE
+COMMIT
+rollback_lock_held_ms=3.159
+orders_pkey|PRIMARY KEY (id)

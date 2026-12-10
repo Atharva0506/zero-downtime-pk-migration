@@ -1,0 +1,130 @@
+--- try 1 10:37:24
+SET
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  100000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:26
+SET
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  200000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:29
+SET
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  300000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:31
+SET
+CREATE TABLE
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  400000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:34
+SET
+CREATE TABLE
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  500000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:37
+SET
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  600000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:40
+SET
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  700000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:42
+SET
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  800000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:45
+SET
+CREATE TABLE
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+  900000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:48
+SET
+CREATE TABLE
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+ 1000000 | 1048380 | f
+(1 row)
+
+--- try 1 10:37:50
+SET
+psql:/demo/migration/03a_backfill_orders.sql:22: NOTICE:  42P07: relation "backfill_progress" already exists, skipping
+LOCATION:  transformCreateStmt, parse_utilcmd.c:208
+CREATE TABLE
+CREATE PROCEDURE
+CALL
+ last_id |   hi    | done 
+---------+---------+------
+ 1048380 | 1048380 | t
+(1 row)
+
