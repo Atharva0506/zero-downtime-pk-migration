@@ -1,0 +1,35 @@
+\timing on
+Timing is on.
+SELECT created_at, uuid_extract_timestamp(uuidv7(created_at - clock_timestamp())) AS ts FROM p LIMIT 5;
+          created_at           |             ts             
+-------------------------------+----------------------------
+ 2026-09-16 02:55:40.549666+00 | 2026-09-16 02:55:40.549+00
+ 2026-06-07 17:16:03.45408+00  | 2026-06-07 17:16:03.454+00
+ 2026-08-12 23:52:12.121251+00 | 2026-08-12 23:52:12.121+00
+ 2026-07-13 01:18:57.190792+00 | 2026-07-13 01:18:57.19+00
+ 2026-02-27 13:17:23.22585+00  | 2026-02-27 13:17:23.225+00
+(5 rows)
+
+Time: 2.255 ms
+SELECT max(abs(extract(epoch FROM created_at - uuid_extract_timestamp(uuidv7(created_at - clock_timestamp()))))) * 1000 AS max_diff_ms FROM p;
+ max_diff_ms 
+-------------
+    0.999000
+(1 row)
+
+Time: 437.210 ms
+SELECT uuidv7(NULL::interval) IS NULL AS returns_null;
+ returns_null 
+--------------
+ t
+(1 row)
+
+Time: 0.231 ms
+SELECT pg_get_function_arguments(oid) AS args, proisstrict, provolatile FROM pg_proc WHERE proname = 'uuidv7';
+      args      | proisstrict | provolatile 
+----------------+-------------+-------------
+                | t           | v
+ shift interval | t           | v
+(2 rows)
+
+Time: 1.930 ms

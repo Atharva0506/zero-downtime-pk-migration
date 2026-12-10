@@ -1,0 +1,42 @@
+=== session B ===
+\timing on
+Timing is on.
+SELECT pid, state, backend_xmin, left(query,40) AS query FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database() AND backend_type = 'client backend';
+ pid |        state        | backend_xmin |          query          
+-----+---------------------+--------------+-------------------------
+  83 | idle                |              | 
+ 159 | idle in transaction |              | SELECT count(*) FROM p;
+(2 rows)
+
+Time: 5.329 ms
+SET lock_timeout = '1s';
+SET
+Time: 0.143 ms
+CREATE INDEX CONCURRENTLY p_ca_idx ON p (created_at);
+CREATE INDEX
+Time: 403.612 ms
+SELECT indexrelid::regclass, indisvalid, indisready FROM pg_index WHERE indrelid = 'p'::regclass;
+ indexrelid | indisvalid | indisready 
+------------+------------+------------
+ p_pkey     | t          | t
+ p_id_uq    | t          | t
+ p_ca_idx   | t          | t
+(3 rows)
+
+Time: 0.507 ms
+=== session A ===
+BEGIN;
+BEGIN
+SELECT count(*) FROM p;
+  count  
+---------
+ 1000000
+(1 row)
+
+\! sleep 20
+COMMIT;
+COMMIT
+=== cleanup ===
+DROP INDEX CONCURRENTLY IF EXISTS p_ca_idx;
+DROP INDEX
+=== server log ===

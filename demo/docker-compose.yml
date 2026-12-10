@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    # postgres:18 declares its volume at /var/lib/postgresql (PGDATA = /var/lib/postgresql/18/docker),
+    # not /var/lib/postgresql/data as in <=17.
+    volumes:
+      - pgdata:/var/lib/postgresql
+    # log_lock_waits logs any lock wait longer than deadlock_timeout (100ms here).
+    command: ["postgres", "-c", "log_lock_waits=on", "-c", "deadlock_timeout=100ms"]
+
+volumes:
+  pgdata:

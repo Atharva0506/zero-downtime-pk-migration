@@ -1,0 +1,65 @@
+\timing on
+Timing is on.
+SET lock_timeout = '500ms';
+SET
+Time: 0.184 ms
+BEGIN;
+BEGIN
+Time: 0.095 ms
+ALTER TABLE p DROP CONSTRAINT p_pkey;
+ALTER TABLE
+Time: 1.238 ms
+ALTER TABLE p ADD CONSTRAINT p_pkey PRIMARY KEY USING INDEX p_id_uq;
+NOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "p_id_uq" to "p_pkey"
+ALTER TABLE
+Time: 0.902 ms
+SELECT conname, contype, conindid::regclass FROM pg_constraint WHERE conrelid IN ('p'::regclass, 'c'::regclass) ORDER BY 1;
+    conname    | contype | conindid 
+---------------+---------+----------
+ c_id_not_null | n       | -
+ c_p_id_fkey   | f       | p_pkey
+ c_pkey        | p       | c_pkey
+ p_id_not_null | n       | -
+ p_pkey        | p       | p_pkey
+ p_u_not_null  | n       | -
+(6 rows)
+
+Time: 1.007 ms
+ROLLBACK;
+ROLLBACK
+Time: 0.100 ms
+ALTER TABLE p ADD CONSTRAINT p_id_uq UNIQUE USING INDEX p_id_uq;
+ALTER TABLE
+Time: 0.955 ms
+BEGIN;
+BEGIN
+Time: 0.057 ms
+ALTER TABLE p DROP CONSTRAINT p_pkey;
+ALTER TABLE
+Time: 0.203 ms
+ALTER TABLE p ADD CONSTRAINT p_pkey PRIMARY KEY USING INDEX p_id_uq;
+Time: 0.213 ms
+ROLLBACK;
+ERROR:  index "p_id_uq" is already associated with a constraint
+LINE 1: ALTER TABLE p ADD CONSTRAINT p_pkey PRIMARY KEY USING INDEX ...
+                          ^
+ROLLBACK
+Time: 0.101 ms
+ALTER TABLE p DROP CONSTRAINT p_id_uq;
+ERROR:  cannot drop constraint p_id_uq on table p because other objects depend on it
+DETAIL:  constraint c_p_id_fkey on table c depends on index p_id_uq
+HINT:  Use DROP ... CASCADE to drop the dependent objects too.
+Time: 0.826 ms
+SELECT conname, contype, conindid::regclass FROM pg_constraint WHERE conrelid IN ('p'::regclass, 'c'::regclass) ORDER BY 1;
+    conname    | contype | conindid 
+---------------+---------+----------
+ c_id_not_null | n       | -
+ c_p_id_fkey   | f       | p_id_uq
+ c_pkey        | p       | c_pkey
+ p_id_not_null | n       | -
+ p_id_uq       | u       | p_id_uq
+ p_pkey        | p       | p_pkey
+ p_u_not_null  | n       | -
+(7 rows)
+
+Time: 0.206 ms

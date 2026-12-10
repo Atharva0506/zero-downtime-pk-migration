@@ -45,9 +45,13 @@ Lock-level reference: https://www.postgresql.org/docs/18/explicit-locking.html
 ## 4. Indexes, built after the backfill
 - `CREATE UNIQUE INDEX CONCURRENTLY` on orders(uuid) (`orders_uuid_uq`) and on orders(id) (`orders_id_uq`).
 - `CREATE INDEX CONCURRENTLY` on order_items(order_uuid).
-- CIC takes SHARE UPDATE EXCLUSIVE and cannot run inside a transaction block, so no `psql -1`. It uses
-  its own longer timeout (#9, #12). If it fails, it leaves an invalid index: drop it and retry.
+- CIC takes SHARE UPDATE EXCLUSIVE and cannot run inside a transaction block, so no `psql -1`.
   https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY
+- CIC runs with `lock_timeout = 0` (D3). Its waits don't block writes, and `lock_timeout` cancels CIC and
+  always leaves an INVALID index (E5b, E5c).
+- Before starting: check `pg_stat_activity` for sessions with a non-null `backend_xmin` (long-running
+  statements, REPEATABLE READ transactions). Any of them, on any table, blocks CIC (E5a, E5b).
+- On failure: `DROP INDEX CONCURRENTLY` the invalid index, then retry.
 
 ## 5. NOT NULL, using the CHECK route (#8, version-safe)
 - orders.uuid: CHECK (uuid IS NOT NULL) NOT VALID → VALIDATE → SET NOT NULL (skips the scan) →
@@ -66,9 +70,10 @@ Lock-level reference: https://www.postgresql.org/docs/18/explicit-locking.html
 - Statements, in order:
   1. LOCK orders, then order_items (always in this order);
   2. drop the old FK and `orders_pkey`;
-  3. `ADD PRIMARY KEY USING INDEX orders_uuid_uq` and `ADD CONSTRAINT orders_id_uq UNIQUE USING INDEX orders_id_uq`
-     (**depends on this test:** the FK-to-plain-unique-index item in "To test in experiments". If that
-     works, keep `orders_id_uq` as a plain index so rollback can promote it back to PK);
+  3. `ADD PRIMARY KEY USING INDEX orders_uuid_uq`. `orders_id_uq` stays a **plain** unique index, with no
+     constraint, through the transition (D12). The new order_id FK references it (E3). Risk: an FK on a
+     plain unique index works but is undocumented. Convert it with `ADD CONSTRAINT orders_id_uq UNIQUE
+     USING INDEX orders_id_uq` only once the rollback window closes (E4b);
   4. `REPLICA IDENTITY USING INDEX orders_id_uq`, so CDC keys stay on the legacy id during the
      transition (#4). https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY
   5. new FKs on order_uuid and order_id, both NOT VALID, copying the old FK's ON DELETE action (#12);
@@ -86,14 +91,20 @@ Lock-level reference: https://www.postgresql.org/docs/18/explicit-locking.html
 
 ## Rollback
 - Steps 1–5: drop the new objects.
-- Swap: the plan claims it can be reversed via `orders_id_uq`. That is unverified (#6); see the tests below.
+- Swap: reverse it in one transaction with `lock_timeout = 500ms`: drop the uuid PK, then
+  `ADD CONSTRAINT orders_pkey PRIMARY KEY USING INDEX orders_id_uq`. This works while the order_id FK
+  depends on the index, and takes under 1 ms (E4a). It works only while `orders_id_uq` is a plain index
+  (E4b, D12).
+  - Untested: the order_uuid FK depends on the uuid PK index, so drop it first. The uuid index is
+    dropped with the PK.
 - Once uuids have been handed out to other systems (step 7), rollback is one-way.
 
 ## To test in experiments
-- [ ] #6 Reverse swap: does `ADD PRIMARY KEY USING INDEX` accept an index that already belongs to a constraint?
-- [ ] #6 Can the new order_id FK reference `orders_id_uq` as a plain unique index (no constraint)? If yes, step 6.3 skips `ADD CONSTRAINT ... UNIQUE USING INDEX` to keep rollback possible.
-- [ ] #7 Is orders.id still NOT NULL after `orders_pkey` is dropped? Check `pg_constraint` (contype `n`) and `\d orders`.
-- [ ] #9 Does `lock_timeout` cancel CIC while it waits for older transactions? If so, does it leave an invalid index?
-- [ ] #10 What does `uuidv7(NULL::interval)` return: NULL or an error?
-- [ ] Does `ADD COLUMN ... DEFAULT uuidv7()` (a volatile default) rewrite the table? Compare relfilenode before and after.
-- [ ] ADD PRIMARY KEY USING INDEX: how long is ACCESS EXCLUSIVE held during the swap?
+Results: `experiments.md`.
+- [x] #6 Reverse swap: does `ADD PRIMARY KEY USING INDEX` accept an index that already belongs to a constraint? **No** (E4b); a plain index works (E4a).
+- [x] #6 Can the new order_id FK reference `orders_id_uq` as a plain unique index (no constraint)? **Yes, undocumented** (E3, D12).
+- [x] #7 Is orders.id still NOT NULL after `orders_pkey` is dropped? **Yes**, `p_id_not_null` survives (E3, D13).
+- [x] #9 Does `lock_timeout` cancel CIC while it waits for older transactions? **Yes, and it always leaves an INVALID index** (E5, D3).
+- [x] #10 What does `uuidv7(NULL::interval)` return: NULL or an error? **NULL**, STRICT (E2, D14).
+- [x] Does `ADD COLUMN ... DEFAULT uuidv7()` (a volatile default) rewrite the table? **Yes** (E1).
+- [x] ADD PRIMARY KEY USING INDEX: how long is ACCESS EXCLUSIVE held during the swap? **2 ms at 1M rows** (E3); confirm at demo scale (D15).

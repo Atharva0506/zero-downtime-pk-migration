@@ -1,0 +1,49 @@
+\timing on
+Timing is on.
+SELECT pg_relation_filenode('p') AS heap, pg_relation_filenode('p_pkey') AS pk;
+ heap  |  pk   
+-------+-------
+ 16390 | 16394
+(1 row)
+
+Time: 0.812 ms
+ALTER TABLE p ADD COLUMN u1 uuid;
+ALTER TABLE
+Time: 1.496 ms
+SELECT pg_relation_filenode('p') AS heap, pg_relation_filenode('p_pkey') AS pk;
+ heap  |  pk   
+-------+-------
+ 16390 | 16394
+(1 row)
+
+Time: 0.144 ms
+ALTER TABLE p ALTER COLUMN u1 SET DEFAULT gen_random_uuid();
+ALTER TABLE
+Time: 1.770 ms
+SELECT pg_relation_filenode('p') AS heap, pg_relation_filenode('p_pkey') AS pk;
+ heap  |  pk   
+-------+-------
+ 16390 | 16394
+(1 row)
+
+Time: 0.128 ms
+ALTER TABLE p ADD COLUMN u2 uuid DEFAULT gen_random_uuid();
+ALTER TABLE
+Time: 1853.128 ms (00:01.853)
+SELECT pg_relation_filenode('p') AS heap, pg_relation_filenode('p_pkey') AS pk;
+ heap  |  pk   
+-------+-------
+ 16409 | 16412
+(1 row)
+
+Time: 0.236 ms
+ALTER TABLE p ADD COLUMN u3 uuid DEFAULT uuidv7();
+ALTER TABLE
+Time: 1998.992 ms (00:01.999)
+SELECT pg_relation_filenode('p') AS heap, pg_relation_filenode('p_pkey') AS pk;
+ heap  |  pk   
+-------+-------
+ 16414 | 16417
+(1 row)
+
+Time: 0.224 ms

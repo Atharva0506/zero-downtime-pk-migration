@@ -1,0 +1,52 @@
+=== session B ===
+\timing on
+Timing is on.
+SELECT pid, state, backend_xmin, left(query,40) AS query FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database() AND backend_type = 'client backend';
+ pid | state  | backend_xmin |        query         
+-----+--------+--------------+----------------------
+  83 | idle   |              | 
+ 211 | active |          807 | SELECT pg_sleep(20);
+(2 rows)
+
+Time: 3.400 ms
+SET lock_timeout = '1s';
+SET
+Time: 0.111 ms
+CREATE INDEX CONCURRENTLY p_ca_idx ON p (created_at);
+ERROR:  canceling statement due to lock timeout
+Time: 1385.293 ms (00:01.385)
+SELECT indexrelid::regclass, indisvalid, indisready FROM pg_index WHERE indrelid = 'p'::regclass;
+ indexrelid | indisvalid | indisready 
+------------+------------+------------
+ p_pkey     | t          | t
+ p_id_uq    | t          | t
+ p_ca_idx   | f          | t
+(3 rows)
+
+Time: 0.612 ms
+=== session A ===
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+BEGIN
+SELECT count(*) FROM p;
+  count  
+---------
+ 1000000
+(1 row)
+
+SELECT pg_sleep(20);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+COMMIT;
+COMMIT
+=== cleanup ===
+DROP INDEX CONCURRENTLY IF EXISTS p_ca_idx;
+DROP INDEX
+=== server log ===
+2026-12-10 09:51:42.652 UTC [220] LOG:  process 220 still waiting for ShareLock on virtual transaction 15/2 after 100.066 ms
+2026-12-10 09:51:42.652 UTC [220] DETAIL:  Process holding the lock: 211. Wait queue: 220.
+2026-12-10 09:51:42.652 UTC [220] STATEMENT:  CREATE INDEX CONCURRENTLY p_ca_idx ON p (created_at);
+2026-12-10 09:51:43.553 UTC [220] ERROR:  canceling statement due to lock timeout
+2026-12-10 09:51:43.553 UTC [220] STATEMENT:  CREATE INDEX CONCURRENTLY p_ca_idx ON p (created_at);
