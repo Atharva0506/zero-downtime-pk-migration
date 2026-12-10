@@ -1,0 +1,5 @@
+* text=auto
+# scripts and SQL run inside Linux containers: CRLF would break them
+*.sh  text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf

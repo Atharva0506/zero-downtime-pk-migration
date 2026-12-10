@@ -1,0 +1,17 @@
+# local Claude Code settings (personal)
+.claude/settings.local.json
+
+# secrets
+.env
+
+# python
+__pycache__/
+.venv/
+
+# large raw logs (keep the summaries in results/)
+results/raw/*.log
+pgbench_log.*
+
+# OS
+Thumbs.db
+.DS_Store
