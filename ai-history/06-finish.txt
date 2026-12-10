@@ -1,0 +1,325 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   D:\zero-downtime-pk-migration
+
+
+❯ /clear                                                                        
+
+❯ /rename finish 
+  ⎿  Session renamed to: finish
+
+❯ /effort low                                                                   
+  ⎿  Set effort level to low (saved as your default for new sessions): Quick,
+     straightforward implementation with minimal overhead
+
+❯ Last task: write two files, then stop.                                        
+                                                                                
+  1) ai-history/README.md, from the template at                                 
+  D:/career/outreach/J388_templates/ai-history_README.md.                       
+     Keep its "Preparation" section, extended as below; remove all GUIDE        
+  comments. Fill it from the                                                    
+     five exports in ai-history/ and notes/decisions.md:                        
+     - A session table with my /usage numbers:                                  
+       01 critique     $1.39  API 4m23s / wall 22m41s  93% cache hits           
+       02 experiments  $1.58  4m52s / 25m11s  95%                               
+       03 demo         $3.30  11m05s / 30m08s  97%                              
+       04 design       $2.82  7m43s / 25m39s  95%                               
+       05 review       $3.66  10m35s / 14m17s  96%                              
+       Total $12.75, plus one line on why wall time is ~3x API time (reading    
+  and deciding between prompts).                                                
+     - Add to Preparation: many prompts I sent in sessions 01-05 were drafted   
+  with that planning                                                            
+       session, and I used it to check Claude's answers before replying (a      
+  second opinion). It also ran                                                  
+       the rollback timing, the heavier-throttle 1M attempt and the final 100k  
+  re-verification run at my                                                     
+       request. It isn't included because it contains personal job-search data. 
+     - What I did myself; what the AI did; where the AI was wrong or I          
+  disagreed (R1, R5, R6, R7, one                                                
+       line each); what I'd do differently (e.g. a per-batch throttle from the  
+  start, measure WAL).                                                          
+  2) README.md: title; a 3-bullet TL;DR; a results table (100k and 1M: tx,      
+  failed, swap hold, rollback,                                                  
+     worst-second throughput vs baseline, including the 80% miss); how to run   
+  (bash demo/run.sh 100000);                                                    
+     repo map; reading order; 3 lines on how I used AI, linking                 
+  ai-history/README.md.                                                         
+     Numbers only from results/ and DESIGN.md. No buzzwords.                    
+     Don't edit any other file.                                                 
+
+  Searched for 1 pattern, listed 2 directories, ran 2 shell commands (ctrl+o to expand)
+
+● Writing both files now.
+
+● Write(ai-history\README.md)
+  ⎿  Wrote 72 lines to ai-history\README.md
+      1 # How I used AI
+      2 
+      3 ## Setup
+      4 
+      5 - Tool: Claude Code v2.1.337, model Opus 5.5
+      6 - Project instructions: [CLAUDE.md](../CLAUDE.md)
+      7 - Effort: default in 01, medium in 02–04, medium then high in 05
+      8 - Workflow: my own draft → AI critique → I verify by experiment →
+         plan → build file by file
+      9   → I run and measure → AI review → I fix
+     … +63 lines (ctrl+o to expand)
+
+● Write(README.md)
+  ⎿  Added 56 lines, removed 4 lines
+       1 -# Zero-downtime primary key migration: bigint → UUID           
+       1 +# Zero-downtime PK migration: bigint → UUID                    
+       2 
+       3 -Design doc and runnable demo for changing a 500M-row PostgreSQL
+         - table's primary key from a sequential                         
+       4 -integer to a UUID, with zero dropped writes and no full-table l
+         -ock.                                                           
+       3 +## TL;DR                                                       
+       4 
+       6 -Work in progress.                                              
+       5 +- Design for changing the primary key of a 500M-row PostgreSQL 
+         +18 table (`orders`) from a sequential                          
+       6 +  bigint to a UUID, with no dropped writes and no full-table lo
+         +ck: [DESIGN.md](DESIGN.md).                                    
+       7 +- A scaled-down demo runs every phase under constant write load
+         + (pgbench, 8 clients):                                         
+       8 +  0 failed transactions, swap holds ACCESS EXCLUSIVE for under 
+         +4 ms.                                                          
+       9 +- Open problem: at 1M rows the backfill drops throughput to 71%
+         + of baseline, below the 80% target.                            
+      10 +                                                               
+      11 +## Results                                                     
+      12 +                                                               
+      13 +From [DESIGN.md §9](DESIGN.md#9-validation) and [results/](resu
+         +lts/).                                                         
+      14 +                                                               
+      15 +| | 100k | 1M |                                                
+      16 +|---|---|---|                                                  
+      17 +| Transactions | 782,257 | 3,778,073 |                         
+      18 +| Failed | 0 | 0 |                                             
+      19 +| Swap ACCESS EXCLUSIVE hold | 3.430 ms | 3.762 ms |           
+      20 +| Rollback of the swap (no load) | — | 3.159 ms |              
+      21 +| Worst second vs baseline (target ≥ 80%) | 6,152 / 6,810 = 90.
+         +3% ✅ | 4,773 / 6,694 = **71.3% ❌** (heavier throttle: 54.1%  
+         +❌) |                                                          
+      22 +| Verify | 10/10 PASS | 10/10 PASS |                           
+      23 +                                                               
+      24 +A 100k re-verification after the review fixes: 761,125 tx, 0 fa
+         +iled, swap 3.745 ms, worst second 82.6%.                       
+      25 +                                                               
+      26 +## How to run                                                  
+      27 +                                                               
+      28 +Needs Docker and bash (Git Bash on Windows).                   
+      29 +                                                               
+      30 +```bash                                                        
+      31 +bash demo/run.sh 100000                                        
+      32 +```                                                            
+      33 +                                                               
+      34 +Outputs go to `results/raw/demo/<rows>_<timestamp>/`.          
+      35 +                                                               
+      36 +## Repo map                                                    
+      37 +                                                               
+      38 +| Path | What |                                                
+      39 +|---|---|                                                      
+      40 +| [DESIGN.md](DESIGN.md) | Design doc |                        
+      41 +| [demo/](demo/) | Docker Compose (postgres:18), seed, pgbench 
+         +load, `run.sh`, `verify.sql` |                                 
+      42 +| [demo/migration/](demo/migration/) | One SQL file per phase, 
+         +run in order; `99_rollback_swap.sql` |                         
+      43 +| [notes/](notes/) | Plan, decisions log (D# accepted, R# rejec
+         +ted), experiments |                                            
+      44 +| [results/](results/) | `summary.csv` and raw outputs of each 
+         +run |                                                          
+      45 +| [ai-history/](ai-history/) | Exported Claude Code sessions an
+         +d a summary |                                                  
+      46 +                                                               
+      47 +## Reading order                                               
+      48 +                                                               
+      49 +1. [DESIGN.md](DESIGN.md) §1 Summary, §5 Plan, §9 Validation   
+      50 +2. [demo/migration/](demo/migration/), in file order           
+      51 +3. [notes/decisions.md](notes/decisions.md) and [notes/experime
+         +nts.md](notes/experiments.md)                                  
+      52 +4. [ai-history/README.md](ai-history/README.md)                
+      53 +                                                               
+      54 +## How I used AI                                               
+      55 +                                                               
+      56 +- Claude Code critiqued my plan, ran the experiments, wrote the
+         + demo and DESIGN.md; I decided, reviewed and ran.              
+      57 +- Where either of us was wrong is logged as R# rows in [notes/d
+         +ecisions.md](notes/decisions.md).                              
+      58 +- Sessions, costs and details: [ai-history/README.md](ai-histor
+         +y/README.md).                                                  
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I wrote both files and stopped there. I haven't committed anything.
+
+  - ai-history/README.md is new. It follows the template's sections and has no
+    GUIDE comments. It includes:
+    - the session table with your /usage numbers, $12.75 total, and the line on
+      wall time vs API time
+    - the Preparation section with your three additions and why that session
+      isn't included
+    - what you did, what the AI did, R1/R5/R6/R7 one line each, and what you'd
+      do differently
+  - README.md replaces an existing placeholder ("Work in progress"). It has the
+    title, TL;DR, results table, how to run, repo map, reading order and the 3
+    lines on AI.
+
+  Things to check:
+  - Effort row: sessions 02–04 were medium and 05 went from medium to high.
+    Session 01 has no /effort line in its export, so I wrote "default"; I
+    couldn't confirm the actual level.
+  - Results table:
+    - The rollback cell is "—" for 100k because it was only timed at 1M.
+    - I added the heavier-throttle 54.1% to the 1M row, a Verify row (10/10 PASS
+      in both runs), and one line on the 100k re-verification run (82.6%).
+    - All numbers come from DESIGN.md §9, which your raw results back.
+  - "What the AI did" names commit 46913e9 as the fixes from the review, going
+    by its message. I didn't read the diff.
+
+✻ Churned for 48s · done 4:51 PM
+
+❯ Four small fixes, then stop:                                                  
+  1) README.md "How to run": first docker compose -f demo/docker-compose.yml up 
+  -d, then                                                                      
+     bash demo/run.sh 100000.                                                   
+  2) README.md "How I used AI", first bullet: Claude Code critiqued the draft   
+  plan, ran the experiments,                                                    
+     wrote the demo and DESIGN.md; I made the decisions and reviewed            
+  everything; I ran the 100k and first                                          
+     1M runs, and Claude ran the rollback timing, the heavier-throttle attempt  
+  and the re-verification.                                                      
+  3) ai-history/README.md: "Workflow" starts with "draft plan (with the         
+  planning session)", not                                                       
+     "my own draft"; session 1's purpose is "Critique of the draft plan"; in    
+  "What I did myself",                                                          
+     "Reviewed the draft plan from the planning session before using it"        
+  instead of "Wrote the first plan".                                            
+  4) ai-history/README.md: add session 6, 06-finish.txt, "README and this       
+  file", cost from /usage                                                       
+     (I'll give it), and say that both READMEs were written by Claude in that   
+  session.                                                                      
+
+● Update(README.md)
+  ⎿  Added 1 line
+      28  Needs Docker and bash (Git Bash on Windows).
+      29 
+      30  ```bash
+      31 +docker compose -f demo/docker-compose.yml up -d                
+      32  bash demo/run.sh 100000
+      33  ```
+      34 
+
+● Update(README.md)
+  ⎿  Added 3 lines, removed 1 line
+      54 
+      55  ## How I used AI
+      56 
+      57 -- Claude Code critiqued my plan, ran the experiments, wrote the
+         - demo and DESIGN.md; I decided, reviewed and ran.              
+      57 +- Claude Code critiqued the draft plan, ran the experiments, wr
+         +ote the demo and DESIGN.md; I made the                         
+      58 +  decisions and reviewed everything. I ran the 100k and first 1
+         +M runs; Claude ran the rollback timing,                        
+      59 +  the heavier-throttle attempt and the re-verification.        
+      60  - Where either of us was wrong is logged as R# rows in [notes/d
+          ecisions.md](notes/decisions.md).
+      61  - Sessions, costs and details: [ai-history/README.md](ai-histor
+          y/README.md).
+
+● Update(ai-history\README.md)
+  ⎿  Added 1 line, removed 1 line
+       5  - Tool: Claude Code v2.1.337, model Opus 5.5
+       6  - Project instructions: [CLAUDE.md](../CLAUDE.md)
+       7  - Effort: default in 01, medium in 02–04, medium then high in 0
+          5
+       8 -- Workflow: my own draft → AI critique → I verify by experiment
+         - → plan → build file by file                                   
+       8 +- Workflow: draft plan (with the planning session) → AI critiqu
+         +e → I verify by experiment → plan → build file by file         
+       9    → I run and measure → AI review → I fix
+      10 
+      11  ## Preparation, before this repo
+
+● Update(ai-history\README.md)
+  ⎿  Added 1 line, removed 1 line
+      27 
+      28  | # | File | Purpose | Cost (`/usage`) | API time / wall time |
+           Cache hits |
+      29  |---|---|---|---|---|---|
+      30 -| 1 | [01-critique.txt](01-critique.txt) | Critique of my first
+         - draft | $1.39 | 4m23s / 22m41s | 93% |                        
+      30 +| 1 | [01-critique.txt](01-critique.txt) | Critique of the draf
+         +t plan | $1.39 | 4m23s / 22m41s | 93% |                        
+      31  | 2 | [02-experiments.txt](02-experiments.txt) | Experiments E1
+          –E5 | $1.58 | 4m52s / 25m11s | 95% |
+      32  | 3 | [03-demo.txt](03-demo.txt) | Demo: plan and build | $3.30
+           | 11m05s / 30m08s | 97% |
+      33  | 4 | [04-design.txt](04-design.txt) | Writing DESIGN.md | $2.8
+          2 | 7m43s / 25m39s | 95% |
+
+● Update(ai-history\README.md)
+  ⎿  Added 1 line, removed 1 line
+      39  ## What I did myself
+      40 
+      41  - Chose the problem, set the assumptions and the rules in CLAUD
+          E.md.
+      42 -- Wrote the first plan (with the planning session) and pushed b
+         -ack on the critique.                                           
+      42 +- Reviewed the draft plan from the planning session before usin
+         +g it, and pushed back on the critique.                         
+      43  - Decided every D# and R# in [notes/decisions.md](../notes/deci
+          sions.md).
+      44  - Reviewed each demo file before approving it (some in batches,
+           see DESIGN.md §11).
+      45  - Ran the 100k run and the first 1M run in my own terminal.
+
+● Update(ai-history\README.md)
+  ⎿  Added 3 lines, removed 1 line
+      32  | 3 | [03-demo.txt](03-demo.txt) | Demo: plan and build | $3.30
+           | 11m05s / 30m08s | 97% |
+      33  | 4 | [04-design.txt](04-design.txt) | Writing DESIGN.md | $2.8
+          2 | 7m43s / 25m39s | 95% |
+      34  | 5 | [05-review.txt](05-review.txt) | Review and fixes | $3.66
+           | 10m35s / 14m17s | 96% |
+      35 -| | | **Total** | **$12.75** | | |                             
+      35 +| 6 | [06-finish.txt](06-finish.txt) | README and this file | F
+         +ILL | FILL | FILL |                                            
+      36 +| | | **Total** | **FILL** | | |                               
+      37 
+      38  Wall time is about 3× API time because most of it was me readin
+          g output and deciding what to send next.
+      39 +Both READMEs (the repo's and this file) were written by Claude 
+         +in session 6.                                                  
+      40 
+      41  ## What I did myself
+      42 
+
+● I made all four fixes. Session 6's numbers are still FILL placeholders, so the
+  table isn't finished yet.
+
+  - README.md:
+    - "How to run" now starts with docker compose -f demo/docker-compose.yml up 
+      -d, then bash demo/run.sh 100000.
+    - The first AI bullet now says who did what, as you described.
+  - ai-history/README.md:
+    - The Workflow line now starts with "draft plan (with the planning
+      session)".
+    - Session 1's purpose is now "Critique of the draft plan".
+    - In "What I did myself", "Wrote the first plan" is now "Reviewed the draft
+      plan from the planning session before using it".
+    - There's a new row for session 6 (06-finish.txt, "README and this file"),
+      plus a line saying Claude wrote both READMEs in that session.
+
+  Still to do:
+  - Session 6 numbers: cost, API/wall time, cache hits and the new total are
+    FILL until you send your /usage figures. The total will be $12.75 plus
+    session 6's cost.
+  - 06-finish.txt: the session table links to it, but it doesn't exist yet. It
+    needs exporting into ai-history/.
+
+  Send me the /usage numbers for session 6 and I'll fill in the row and the
+  total.
+
+✻ Crunched for 13s · done 4:52 PM
