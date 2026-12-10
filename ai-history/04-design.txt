@@ -1,0 +1,1315 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Team
+ ▝▝   ▝▝   D:\zero-downtime-pk-migration
+
+
+❯ /clear                                                                        
+
+❯ /rename design 
+  ⎿  Session renamed to: design
+
+❯ /effort                                                                       
+  ⎿  Set effort level to medium (saved as your default for new sessions):
+     Balanced approach with standard implementation and testing
+
+❯ Write DESIGN.md: the design doc for this take-home. Sources, and ONLY these:  
+  @notes/plan.md @notes/decisions.md @notes/experiments.md @CLAUDE.md demo/     
+  results/summary.csv                                                           
+  results/swap_lock_held_ms results/raw/demo/ and my review notes below.        
+                                                                                
+  Sections:                                                                     
+  1 Summary (5 lines: problem, approach, 2-3 key tricks, measured result,       
+  biggest risk)                                                                 
+  2 Assumptions & requirements: make "zero dropped writes" and "no full-table   
+  lock" measurable                                                              
+  3 Back-of-envelope at 500M rows (extra heap, index sizes, WAL, backfill time  
+  from the MEASURED                                                             
+    rows/s of the 100k run; show the maths; say it's an estimate)               
+  4 Options considered (table: in-place / new table + copy / logical            
+  replication), choice + why (D1)                                               
+  5 Plan phase by phase: per phase what, link to demo/migration file, lock +    
+  how long, why writes keep                                                     
+    working, how to verify, rollback. One Mermaid flowchart of the phases with  
+  the lock per node.                                                            
+  6 Key decisions (the D# that matter most, link notes/decisions.md)            
+  7 Why no writes are dropped: the argument step by step, incl. the lock queue  
+  and the deadlock edge                                                         
+  8 Operations: monitoring, go/no-go checks, rollback table (with the point of  
+  no return), timeline at 500M                                                  
+  9 Validation: demo setup, results table from results/summary.csv (100k now;   
+  leave a [CHECK: 1M] row),                                                     
+    swap hold time, verify checks, and what the demo does NOT prove             
+  10 Risks & open questions                                                     
+  11 How I used AI: 4 lines, link ai-history/ and the R# rows                   
+  References: PG 18 docs pages actually used                                    
+                                                                                
+  <review_notes>                                                                
+  - 03b guard is a full scan of orders: fine at demo scale; at 500M use the 03a 
+  progress row + the                                                            
+    VALIDATEd CHECK instead.                                                    
+  - E1: a volatile default rewrote 1M rows in ~1.9 s, so roughly 15+ min of     
+  ACCESS EXCLUSIVE at 500M                                                      
+    (linear estimate). That's why step 1 splits ADD COLUMN and SET DEFAULT.     
+  - Swap hold time is measured from after LOCK to before COMMIT; E3's 2 ms also 
+  included the lock wait.                                                       
+  - summary.csv latency is per 1-second bucket, so it's an upper bound; the     
+  exact swap hold is in                                                         
+    results/swap_lock_held_ms.                                                  
+  - Deadlock edge: an app transaction that locks order_items before orders      
+  could deadlock with the swap,                                                 
+    and Postgres might abort the app's transaction. Keep the swap's             
+  lock_timeout below deadlock_timeout so                                        
+    the swap gives up first. The demo's load always touches orders first, so it 
+  can't happen there.                                                           
+  - 100k run: 782,257 tx, 0 failed, swap held 3.43 ms, min tx/s 6,152 vs        
+  baseline min 6,810, max latency                                               
+    31.4 ms (trigger/backfill) vs 8.9 ms baseline, verify 10/10 PASS.           
+  - "after" phase max latency 26 ms vs 8.9 ms baseline: writes now maintain 2   
+  FKs and extra indexes;                                                        
+    that cost lasts until the contract step. State it plainly.                  
+  - The first run failed on a Windows path bug (raw folder kept), fixed in      
+  commit 9badac5.                                                               
+  - Rollback (99) not yet timed; I'll run it by hand after the 1M run. Leave    
+  [CHECK: rollback ms].                                                         
+  </review_notes>                                                               
+                                                                                
+  Rules: every number from results/ or shown maths; every lock claim links the  
+  PG 18 docs; short                                                             
+  sentences, no buzzwords, about 5-6 pages; tables over prose. Where unsure     
+  write [CHECK: ...].                                                           
+  Don't edit any other file.                                                    
+  ⎿  Read notes\plan.md (110 lines)
+  ⎿  Read notes\decisions.md (35 lines)
+  ⎿  Read notes\experiments.md (33 lines)
+  ⎿  Read CLAUDE.md (43 lines)
+
+  Read 1 file, ran 5 shell commands (ctrl+o to expand)
+
+● Read all the sources; now writing DESIGN.md (the only file I'll touch).
+
+● Write(DESIGN.md)
+  ⎿  Wrote 233 lines to DESIGN.md
+       1 # Design: orders.id bigint → uuid primary key, with zero dropped
+          writes
+       2 
+       3 Sources: [`notes/plan.md`](notes/plan.md), [`notes/decisions.md`
+         ](notes/decisions.md) (D#/R#),
+       4 [`notes/experiments.md`](notes/experiments.md) (E#), [`demo/`](d
+         emo/), [`results/`](results/).
+       5 All PostgreSQL links are to the version 18 docs. `[CHECK: …]` ma
+         rks something still to confirm.
+       6 
+     … +227 lines (ctrl+o to expand)
+
+● Update(DESIGN.md)
+  ⎿  Added 1 line, removed 1 line
+      175 
+      176  - Whole run: 782,257 transactions, 0 failed, 0 serialization o
+           r deadlock failures, pgbench exit 0 (`pgbench.txt`). No phase
+           hit `lock_timeout` (no 55P03 in any phase log).
+      177  - **Swap hold:** 3.430 ms ([`results/raw/demo/100000_20261210T
+           103400Z/swap_lock_held_ms`](results/raw/demo/100000_20261210T1
+           03400Z/swap_lock_held_ms)), measured from just after `LOCK ord
+           ers` to just before `COMMIT`; 7.189 ms including COMMIT. E3's
+           2 ms at 1M also included the lock wait, so the two numbers are
+            not measured the same way. 1M: `[CHECK: 1M swap ms]`.
+      178 -- **Latency cost:** max 31.4 ms during the trigger/backfill ph
+          -ases vs 8.9 ms at baseline. The **"after" phase is still at 26
+          -.0 ms vs 8.9 ms**: every write now maintains 2 FKs, a trigger 
+          -and 3 extra indexes. This cost stays until the contract step (
+          -8). Throughput after (min 6,837 tx/s) is back at baseline.    
+      178 +- **Latency cost:** max 31.4 ms during the trigger/backfill ph
+          +ases vs 8.9 ms at baseline. The **"after" phase is still at 26
+          +.0 ms vs 8.9 ms**: every write now maintains 2 FKs instead of 
+          +1, the sync trigger, and 2 extra indexes (the uuid PK and `ord
+          +er_items(order_uuid)`). This cost stays until the contract ste
+          +p (8). Throughput after (min 6,837 tx/s) is back at baseline. 
+      179  - **Verify** ([`verify.sql`](demo/verify.sql)), 10/10 PASS: no
+            NULL `uuid`; no NULL `order_uuid`; `order_uuid` matches the p
+           arent; both columns NOT NULL; PK on `orders(uuid)`; both FKs v
+           alidated; no INVALID indexes; `orders.id` NOT NULL constraint
+           present; replica identity = `orders_id_uq`; `orders_id_uq` is
+           a plain index.
+      180 
+      181  **What the demo does NOT prove**
+
+● I've written DESIGN.md with all 11 sections and the references, and changed no
+  other file. Several numbers still need you, marked [CHECK: …]. It's about 5–6
+  pages, and the Mermaid flowchart is in §5.
+
+  Placeholders still open:
+  - 1M run: the results row in §9, the 1M swap time, and the 1M backfill rates
+    (§3 uses the 100k rates).
+  - Rollback time for 99_rollback_swap.sql.
+  - Production values: items per order, the app's statement_timeout, and
+    deadlock_timeout.
+  - WAL size at 500M: my figure is computed, not measured. Measuring
+    pg_current_wal_lsn() during a run would replace it.
+  - The 80% throughput threshold in §2 is my own proposal. Change it if you want
+    a different bar.
+
+  Problems for you to fix (I didn't touch these files):
+
+  #: 1
+  Where: results/swap_lock_held_ms
+  Problem: It now holds 3.762, the swap time from the 1M run (not committed
+    yet). summary.csv still holds the 100k numbers. DESIGN.md takes 3.430 from
+    the 100k raw folder, so it stays correct either way.
+  ────────────────────────────────────────
+  #: 2
+  Where: notes/plan.md §0
+  Problem: It still says CIC and VALIDATE get "their own, longer
+    lock_timeout". That's out of date: D3 and plan §4 say lock_timeout = 0.
+  ────────────────────────────────────────
+  #: 3
+  Where: demo/docker-compose.yml
+  Problem: It sets deadlock_timeout=100ms, which is below the 500 ms
+    lock_timeout. That is the opposite of your deadlock-edge rule. It's
+    harmless in the demo, and §7.8 says so.
+  ────────────────────────────────────────
+  #: 4
+  Where: phases.csv, tries column
+  Problem: For 03a and 03b this counts backfill chunks, not retries. The 2 and
+    4 there are not lock_timeout retries; there were no 55P03 errors in any
+    100k log.
+  ────────────────────────────────────────
+  #: 5
+  Where: Totals
+  Problem: The 782,257 transactions cover the whole 110 s load, not just the
+    phases. That's fine, but the phase rows don't add up to it.
+
+  Two things that came out of the numbers:
+  - The 500M row, index and WAL sizes in §3 are calculated from row widths, not
+    measured. I labelled them as estimates and showed the maths.
+  - The 1M run's backfill is faster than the 100k run's: about 34.6k orders/s
+    and 30.5k items/s, against 24.7k and 21.1k. Once 1M is final, §3's 500M
+    timeline will get shorter.
+
+✻ Sautéed for 4m 7s · done 4:15 PM
+
+❯ My review of DESIGN.md. Please apply:                                         
+  1) §1 and §11: the draft plan was prepared with AI help in a separate         
+  planning session                                                              
+     (see ai-history/README.md); Claude Code critiqued it (01), ran the         
+  experiments and I reviewed                                                    
+     the output (02), wrote the demo files that I reviewed one by one (03); I   
+  ran the demo runs myself.                                                     
+  2) Resolve every [CHECK]:                                                     
+     - 80% throughput threshold: keep it as my requirement.                     
+     - items per order: state 2 as an assumption.                               
+     - WAL: not measured; say so in §9 "does NOT prove" and §10 as future work. 
+     - app statement_timeout and production deadlock_timeout: make them         
+  go/no-go requirements in §8.                                                  
+     - CIC at 500M: "not linear, I/O-bound; rough estimate only".               
+     - 1M: add the run from the newest results/raw/demo/1000000_*/ (summary     
+  rows, swap hold, verify,                                                      
+       pgbench totals) and recompute the §3/§8 backfill rates from it, keeping  
+  100k for comparison.                                                          
+     - rollback: from results/raw/demo/rollback_1M.txt (note: run by hand, no   
+  load).                                                                        
+     - Before repeating "no lock_timeout retries", check the 1M logs for 55P03  
+  too.                                                                          
+  3) The 100k table must link                                                   
+  results/raw/demo/100000_20261210T103400Z/summary.csv                          
+     (results/summary.csv now holds the 1M run).                                
+  4) Trim to under 200 lines without losing facts.                              
+     No other files.                                                            
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Two things came up before the rewrite: ai-history/README.md doesn't exist, and
+  results/raw/demo/rollback_1M.txt is empty. At 1M, the backfill phases fall
+  short of the 80% throughput requirement at 71–74%, and I'll state that plainly
+  in the doc. · summary
+
+● Write(DESIGN.md)
+  ⎿  Added 103 lines, removed 119 lines
+       1  # Design: orders.id bigint → uuid primary key, with zero droppe
+          d writes
+       2 
+       3 -Sources: [`notes/plan.md`](notes/plan.md), [`notes/decisions.md
+         -`](notes/decisions.md) (D#/R#),                                
+       4 -[`notes/experiments.md`](notes/experiments.md) (E#), [`demo/`](
+         -demo/), [`results/`](results/).                                
+       5 -All PostgreSQL links are to the version 18 docs. `[CHECK: …]` m
+         -arks something still to confirm.                               
+       3 +Sources: [`notes/plan.md`](notes/plan.md), [`notes/decisions.md
+         +`](notes/decisions.md) (D#/R#), [`notes/experiments.md`](notes/
+         +experiments.md) (E#), [`demo/`](demo/), [`results/`](results/).
+         + All PostgreSQL links are to the version 18 docs. `[CHECK: …]` 
+         +marks something still to confirm.                              
+       4 
+       5  ## 1. Summary
+       6 
+       7  - **Problem:** change the primary key of a 500M-row `orders` ta
+          ble from a sequential bigint to a UUID, with writes never stopp
+          ing and no full-table lock.
+      10 -- **Approach:** in place (D1). Add a nullable `uuid` column, ba
+         -ckfill it in small batches, build the unique indexes concurrent
+         -ly, then swap the PK in one short transaction.                 
+       8 +- **Approach:** in place (D1). Add a nullable `uuid` column, ba
+         +ckfill it in small batches, build the unique indexes concurrent
+         +ly, then swap the PK in one short transaction. The draft plan w
+         +as prepared with AI help and then critiqued, tested and built w
+         +ith Claude Code (§11).                                         
+       9  - **Key tricks:** (1) `ADD COLUMN` and `SET DEFAULT` as two sta
+          tements, so there is no rewrite (E1); (2) `CHECK … NOT VALID` →
+           `VALIDATE` → `SET NOT NULL`, so the only scans run under a loc
+          k that allows writes (D5); (3) `ADD PRIMARY KEY USING INDEX` on
+           a prebuilt index, plus a plain unique index on the legacy id t
+          hat keeps rollback a millisecond operation (D12, E4a).
+      12 -- **Measured (100k rows, 8 clients):** 782,257 transactions, 0 
+         -failed. The swap held ACCESS EXCLUSIVE for 3.430 ms. Throughput
+         - never fell below 6,152 tx/s (baseline min 6,810). Verify: 10/1
+         -0 PASS.                                                        
+      10 +- **Measured (8 clients):** 0 failed transactions at 100k (782,
+         +257 tx) and at 1M (3,778,073 tx). Swap held ACCESS EXCLUSIVE fo
+         +r 3.430 ms (100k) and 3.762 ms (1M). Verify: 10/10 PASS in both
+         + runs. At 1M the backfill dropped throughput to 71% of baseline
+         +, which misses the 80% requirement (§2).                       
+      11  - **Biggest risk:** the new `order_id` FK references a plain un
+          ique index. This works (E3) but is undocumented (D12).
+      12 
+      13  ## 2. Assumptions and requirements
+      14 
+      17 -Assumptions (from `CLAUDE.md`): PostgreSQL 18 with one primary.
+         - `orders(id bigint GENERATED BY DEFAULT AS IDENTITY PK, …)` and
+         - `order_items(id, order_id FK → orders.id, …)`. Inserts, update
+         -s and reads by id never stop. Other systems store the legacy in
+         -teger ids, so `orders.id` stays as a unique, NOT NULL legacy ke
+         -y.                                                             
+      15 +Assumptions (from `CLAUDE.md`): PostgreSQL 18 with one primary.
+         + `orders(id bigint GENERATED BY DEFAULT AS IDENTITY PK, …)` and
+         + `order_items(id, order_id FK → orders.id, …)`. Inserts, update
+         +s and reads by id never stop. Other systems store the legacy in
+         +teger ids, so `orders.id` stays as a unique, NOT NULL legacy ke
+         +y. **2 items per order**, as in the seed, is an assumption.    
+      16 
+      19 -| Requirement | Made measurable as | How it is measured | 100k 
+         -result |                                                       
+      20 -|---|---|---|---|                                              
+      21 -| Zero dropped writes | 0 failed transactions and 0 aborted cli
+         -ents, with the load never retrying | pgbench with `--max-tries=
+         -1` and `--failures-detailed`, and pgbench must exit 0 ([pgbench
+         -](https://www.postgresql.org/docs/18/pgbench.html)) | 0 failed 
+         -of 782,257 |                                                   
+      22 -| Data stays consistent | Every check in `demo/verify.sql` pass
+         -es | 10 checks: no NULLs, `order_uuid` = parent `uuid`, PK, FKs
+         - validated, … | 10/10 PASS |                                   
+      23 -| No full-table lock | (a) No statement holds ACCESS EXCLUSIVE 
+         -while it scans or rewrites a table. (b) Each ACCESS EXCLUSIVE w
+         -ait is capped at 500 ms (D2). (c) The swap holds the lock for m
+         -illiseconds, not seconds. | (a) by design, see §5; (b) `lock_ti
+         -meout` in every file; (c) `clock_timestamp()` after `LOCK` and 
+         -before `COMMIT` | swap 3.430 ms |                              
+      24 -| Writes keep flowing | No 1-second bucket with 0 tx. Min tx/s 
+         -per phase ≥ 80% of baseline min `[CHECK: agree on the 80% thres
+         -hold]` | pgbench per-second aggregate log → `results/summary.cs
+         -v` | worst phase 6,152 = 90.3% of 6,810 |                      
+      17 +| Requirement | Made measurable as | Measured by | 100k | 1M | 
+      18 +|---|---|---|---|---|                                          
+      19 +| Zero dropped writes | 0 failed tx and 0 aborted clients; the 
+         +load never retries | pgbench `--max-tries=1 --failures-detailed
+         +`, exit 0 ([pgbench](https://www.postgresql.org/docs/18/pgbench
+         +.html)) | 0 / 782,257 ✅ | 0 / 3,778,073 ✅ |                  
+      20 +| Data stays consistent | every check in `demo/verify.sql` pass
+         +es | 10 checks (§9) | 10/10 ✅ | 10/10 ✅ |                    
+      21 +| No full-table lock | (a) no ACCESS EXCLUSIVE while scanning o
+         +r rewriting; (b) each ACCESS EXCLUSIVE wait ≤ 500 ms (D2); (c) 
+         +swap hold in ms | (a) by design (§5); (b) `lock_timeout` in eve
+         +ry file; (c) `clock_timestamp()` after `LOCK`, before `COMMIT` 
+         +| 3.430 ms ✅ | 3.762 ms ✅ |                                  
+      22 +| Writes keep flowing | no 1-s bucket with 0 tx; min tx/s per p
+         +hase ≥ 80% of baseline min | pgbench per-second aggregate log |
+         + worst 6,152 / 6,810 = 90.3% ✅ | worst 4,773 / 6,694 = **71.3%
+         + ❌** (03b; 03a 74.2%) |                                       
+      23 
+      24  ## 3. Back-of-envelope at 500M rows
+      25 
+      28 -This is an **estimate**. Row widths are computed, not measured.
+         - Tuple header 23 B → 24 B, line pointer 4 B ([page layout](http
+         -s://www.postgresql.org/docs/18/storage-page-layout.html)); uuid
+         - is 16 B ([uuid type](https://www.postgresql.org/docs/18/dataty
+         -pe-uuid.html)); btree leaves are built at fillfactor 90 ([CREAT
+         -E INDEX](https://www.postgresql.org/docs/18/sql-createindex.htm
+         -l#INDEX-RELOPTION-FILLFACTOR)). Items per order = 2, as in the 
+         -seed `[CHECK: production ratio]`.                              
+      26 +This is an **estimate**. Row widths are computed, not measured.
+         + Tuple header 23 B → 24 B, line pointer 4 B ([page layout](http
+         +s://www.postgresql.org/docs/18/storage-page-layout.html)); uuid
+         + is 16 B ([uuid type](https://www.postgresql.org/docs/18/dataty
+         +pe-uuid.html)); btree leaves are built at fillfactor 90 ([CREAT
+         +E INDEX](https://www.postgresql.org/docs/18/sql-createindex.htm
+         +l#INDEX-RELOPTION-FILLFACTOR)). With 2 items per order, there a
+         +re 1B items.                                                   
+      27 
+      28  | Item | Maths | Estimate |
+      29  |---|---|---|
+      32 -| orders row, before / after | 24 header + 6×8 data + 4 pointer
+         - = 76 B; + 16 B uuid = 92 B | 500M × 76 B ≈ 38 GB → 500M × 92 B
+         - ≈ 46 GB (**+8 GB**) |                                         
+      33 -| order_items row, before / after | 24 + (8+8+~9 sku+pad+4+8 = 
+         -40) + 4 = 68 B; + 16 B = 84 B | 1B × 68 B ≈ 68 GB → 1B × 84 B ≈
+         - 84 GB (**+16 GB**) |                                          
+      34 -| Dead tuples from the backfill | at most one table's worth unt
+         -il plain VACUUM marks the space reusable (plan §0, #2). VACUUM 
+         -between chunks lets later batches reuse it, so this is an upper
+         - bound. The file does not shrink ([routine vacuuming](https://w
+         -ww.postgresql.org/docs/18/routine-vacuuming.html)). | ≤ 46 + 84
+         - = **130 GB** |                                                
+      35 -| `orders_uuid_uq` | (8 B index tuple + 16 B key + 4 B pointer)
+         - / 0.9 = 31 B/row | 500M × 31 B ≈ **15.6 GB** |                
+      36 -| `orders_id_uq` | (8 + 8 + 4) / 0.9 = 22 B/row. A duplicate of
+         - `orders_pkey` until the swap drops that index | 500M × 22 B ≈ 
+         -**11.1 GB** |                                                  
+      37 -| `order_items_order_uuid_idx` | 31 B/row × 1B. Btree deduplica
+         -tion may shrink it (unsure by how much) | ≈ **31 GB** |        
+      38 -| WAL, lower bound | new tuples (46 + 84 GB) + entries in the o
+         -ld indexes for non-HOT updates (500M × 20 B + 1B × 40 B = 50 GB
+         -) + the CIC index builds (≈ 58 GB). Full-page images come on to
+         -p (unsure; could be up to 2×) | ≥ **~240 GB**, spread over the 
+         -backfill `[CHECK: measure WAL bytes in the demo with pg_current
+         -_wal_lsn() and scale]` |                                       
+      39 -| Backfill orders | measured at 100k: 100,000 rows / 4.042 s = 
+         -24,740 rows/s (includes VACUUM between chunks) | 500M / 24,740 
+         -≈ 20,200 s ≈ **5.6 h** |                                       
+      40 -| Backfill order_items | measured at 100k: 200,000 rows / 9.470
+         - s = 21,119 rows/s | 1B / 21,119 ≈ 47,350 s ≈ **13.2 h** |     
+      41 -| ACCESS EXCLUSIVE if the default were volatile | E1: `ADD COLU
+         -MN … DEFAULT uuidv7()` rewrote 1M rows in 1,999 ms. Assuming it
+         - scales linearly: 1,999 ms × 500 | ≈ 1,000 s ≈ **17 min of bloc
+         -ked writes**. This is why step 1 splits ADD COLUMN and SET DEFA
+         -ULT. |                                                         
+      30 +| orders row, before / after | 24 header + 6×8 data + 4 pointer
+         + = 76 B; + 16 B uuid = 92 B | 38 GB → 46 GB (**+8 GB**) |      
+      31 +| order_items row, before / after | 24 + (8+8+~9 sku+pad+4+8 = 
+         +40) + 4 = 68 B; + 16 B = 84 B | 68 GB → 84 GB (**+16 GB**) |   
+      32 +| Dead tuples from the backfill | at most one table's worth unt
+         +il plain VACUUM marks the space reusable (#2); VACUUM between c
+         +hunks lets later batches reuse it. The file does not shrink ([r
+         +outine vacuuming](https://www.postgresql.org/docs/18/routine-va
+         +cuuming.html)) | ≤ 46 + 84 = **130 GB** |                      
+      33 +| `orders_uuid_uq` / `orders_id_uq` | (8 tuple + 16 key + 4) / 
+         +0.9 = 31 B/row; (8 + 8 + 4) / 0.9 = 22 B/row. `orders_id_uq` du
+         +plicates `orders_pkey` until the swap drops that index | **15.6
+         + GB** / **11.1 GB** |                                          
+      34 +| `order_items_order_uuid_idx` | 31 B/row × 1B; btree deduplica
+         +tion may shrink it (unsure by how much) | ≈ **31 GB** |        
+      35 +| WAL, lower bound (**not measured**) | new tuples (46 + 84 GB)
+         + + entries in the old indexes for non-HOT updates (500M × 20 B 
+         ++ 1B × 40 B = 50 GB) + CIC builds (≈ 58 GB); full-page images c
+         +ome on top (unsure, could be up to 2×) | ≥ **~240 GB** over the
+         + backfill |                                                    
+      36 +| Backfill rate, orders | 1M: 1,000,000 / 28.903 s = 34,598 row
+         +s/s (100k: 100,000 / 4.042 s = 24,740) | 500M / 34,598 ≈ **4.0 
+         +h** (100k rate: 5.6 h) |                                       
+      37 +| Backfill rate, order_items | 1M: 2,000,000 / 65.658 s = 30,46
+         +1 rows/s (100k: 200,000 / 9.470 s = 21,119) | 1B / 30,461 ≈ **9
+         +.1 h** (100k rate: 13.2 h) |                                   
+      38 +| A volatile default instead | E1: `ADD COLUMN … DEFAULT uuidv7
+         +()` rewrote 1M rows in 1,999 ms; × 500, assuming linear scaling
+         + | ≈ 1,000 s ≈ **17 min of ACCESS EXCLUSIVE**. This is why step
+         + 1 splits ADD COLUMN and SET DEFAULT |                         
+      39 
+      43 -The backfill rates are optimistic. In the demo the data fits in
+         - RAM, and nothing is throttled on replica lag. At 500M the work
+         - is I/O-bound and throttled (§8). `[CHECK: recompute with the 1
+         -M run's rates]`                                                
+      40 +The rates include VACUUM between chunks. They are optimistic: t
+         +he demo data fits in RAM and nothing is throttled on replica la
+         +g. At 500M the work is I/O-bound and throttled (§8).           
+      41 
+      42  ## 4. Options considered
+      43 
+     ...
+      47  | Writes during cutover | continue; the swap blocks for ms | sh
+          ort block for the rename, plus trigger catch-up | pause at cuto
+          ver |
+      48  | Dependent objects (views, grants, CDC, publications) | untouc
+          hed | must be recreated or repointed | must be recreated |
+      49  | Disk | dead tuples ≈ one table until VACUUM; no compaction |
+          a compact table, but 2× space during the copy | a second databa
+          se |
+      53 -| Complexity / deadline | lowest | trigger catch-up and rename 
+         -are error-prone | DDL is not replicated, sequences need care ([
+         -restrictions](https://www.postgresql.org/docs/18/logical-replic
+         -ation-restrictions.html)) |                                    
+      50 +| Complexity / deadline | lowest | trigger catch-up and rename 
+         +are error-prone | DDL is not replicated; sequences need care ([
+         +restrictions](https://www.postgresql.org/docs/18/logical-replic
+         +ation-restrictions.html)) |                                    
+      51 
+      52  **Choice: in place (D1).** It meets the deadline, leaves depend
+          ent objects alone, and writes never pause. The cost is bloat th
+          at only VACUUM cleans up, and no compaction.
+      53 
+      54  ## 5. Plan, phase by phase
+      55 
+      59 -All ACCESS EXCLUSIVE steps use `lock_timeout = 500ms` with jitt
+         -ered retries (`run.sh`: 0.2 s × 2^(n−1), capped at 5 s, × 0.5–1
+         -.0). CIC and VALIDATE run with `lock_timeout = 0` (D3). "Held" 
+         -is the measured 100k value. Where a phase's hold was not measur
+         -ed separately, its wall time is given as an upper bound (it inc
+         -ludes psql start-up).                                          
+      56 +All ACCESS EXCLUSIVE steps use `lock_timeout = 500ms` with jitt
+         +ered retries (`run.sh`: 0.2 s × 2^(n−1), capped at 5 s, × 0.5–1
+         +.0). CIC and VALIDATE use `lock_timeout = 0` (D3). "Wall" is th
+         +e phase's wall time at 100k / 1M. It includes psql start-up, so
+         + it is an upper bound on any lock hold inside the phase. Only t
+         +he swap hold was measured separately.                          
+      57 
+      58  ```mermaid
+      59  flowchart TD
+     ...
+      64    P3b["3b Backfill order_items.order_uuid<br/>ROW EXCLUSIVE + r
+          ow locks"] --> P4
+      65    P4["4 CIC orders_uuid_uq, orders_id_uq, order_items_order_uui
+          d_idx<br/>SHARE UPDATE EXCLUSIVE"] --> P5
+      66    P5["5 CHECK NOT VALID / VALIDATE / SET NOT NULL<br/>ACCESS EX
+          CLUSIVE brief; VALIDATE: SHARE UPDATE EXCLUSIVE"] --> P6
+      70 -  P6["6 Swap PK, one tx<br/>ACCESS EXCLUSIVE on both tables, 3.
+         -430 ms"] --> P6b                                               
+      67 +  P6["6 Swap PK, one tx<br/>ACCESS EXCLUSIVE on both tables, 3.
+         +4-3.8 ms"] --> P6b                                             
+      68    P6b["6b VALIDATE both FKs<br/>SHARE UPDATE EXCLUSIVE + ROW SH
+          ARE"] --> P7
+      69    P7["7 App exposes uuid<br/>no lock"] --> PNR{{"Point of no re
+          turn:<br/>uuids handed to other systems"}}
+      70    PNR --> P8["8 Contract: drop trigger, order_items.order_id<br
+          />ACCESS EXCLUSIVE, brief"]
+      74 -  P6 -. rollback .-> R99["99 Rollback swap<br/>ACCESS EXCLUSIVE
+         -, CHECK ms"]                                                   
+      71 +  P6 -. rollback .-> R99["99 Rollback swap<br/>ACCESS EXCLUSIVE
+         +"]                                                             
+      72  ```
+      73 
+      77 -| Phase / file | What | Lock (docs) | Held / wall (100k) | Why 
+         -writes keep working | Verify | Rollback |                      
+      74 +| Phase / file | What | Lock (docs) | Wall s (100k / 1M) | Why 
+         +writes keep working | Verify | Rollback |                      
+      75  |---|---|---|---|---|---|---|
+      79 -| 1 [`01_add_columns.sql`](demo/migration/01_add_columns.sql) |
+         - `ADD COLUMN uuid`, then `SET DEFAULT uuidv7()` separately, the
+         -n `ADD COLUMN order_uuid` | ACCESS EXCLUSIVE ([ALTER TABLE](htt
+         -ps://www.postgresql.org/docs/18/sql-altertable.html)); no defau
+         -lt → no rewrite ([notes](https://www.postgresql.org/docs/18/sql
+         --altertable.html#SQL-ALTERTABLE-NOTES)); SET DEFAULT affects on
+         -ly new rows ([SET DEFAULT](https://www.postgresql.org/docs/18/s
+         -ql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-DEFAULT)) | wal
+         -l 0.579 s; max latency 3.8 ms | catalog only; old INSERTs stay 
+         -valid (nullable columns) | filenodes unchanged (E1) | drop the 
+         -columns |                                                      
+      80 -| 2 [`02_sync_trigger.sql`](demo/migration/02_sync_trigger.sql)
+         - | BEFORE INSERT OR UPDATE OF order_id trigger fills `order_uui
+         -d` | SHARE ROW EXCLUSIVE ([explicit locking](https://www.postgr
+         -esql.org/docs/18/explicit-locking.html#LOCKING-TABLES)) | wall 
+         -0.543 s | brief; the app does not change | verify: `order_uuid`
+         - = parent uuid | drop the trigger |                            
+      81 -| 3a [`03a_backfill_orders.sql`](demo/migration/03a_backfill_or
+         -ders.sql) | `uuid = uuidv7(COALESCE(created_at, clock_timestamp
+         -()) - clock_timestamp())`, 5k ids/batch, COMMIT per batch, resu
+         -mable via `backfill_progress` (D6) | ROW EXCLUSIVE + row locks;
+         - VACUUM: SHARE UPDATE EXCLUSIVE ([VACUUM](https://www.postgresq
+         -l.org/docs/18/sql-vacuum.html)) | wall 4.042 s | does not confl
+         -ict with writers' ROW EXCLUSIVE; a row lock is held at most one
+         - batch | `uuid IS NULL` = 0 | leave the values, or drop the col
+         -umn |                                                          
+      82 -| 3b [`03b_backfill_items.sql`](demo/migration/03b_backfill_ite
+         -ms.sql) | `order_uuid` by join, same batching, only after 3a is
+         - done | as 3a | wall 9.470 s | as 3a; does not fire the trigger
+         - | `order_uuid IS NULL` = 0 | as 3a |                          
+      83 -| 4 [`04_indexes.sql`](demo/migration/04_indexes.sql) | CIC uni
+         -que on `orders(uuid)` and `orders(id)`, plain on `order_items(o
+         -rder_uuid)`; first refuses if any session holds a snapshot olde
+         -r than 5 s | SHARE UPDATE EXCLUSIVE ([CIC](https://www.postgres
+         -ql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTL
+         -Y)) | wall 0.953 s | allows writes; `lock_timeout = 0` because 
+         -a cancel always leaves an INVALID index (E5) | `indisvalid` = t
+         - for all 3 | `DROP INDEX CONCURRENTLY` ([DROP INDEX](https://ww
+         -w.postgresql.org/docs/18/sql-dropindex.html)) |                
+      84 -| 5 [`05a`](demo/migration/05a_not_null_orders.sql), [`05b`](de
+         -mo/migration/05b_not_null_items.sql) | CHECK NOT VALID → (05b: 
+         -final IS NULL sweep) → VALIDATE → SET NOT NULL → drop CHECK (D4
+         -, D5) | ADD/DROP CONSTRAINT and SET NOT NULL: ACCESS EXCLUSIVE,
+         - no scan ([SET NOT NULL](https://www.postgresql.org/docs/18/sql
+         --altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-NOT-NULL)); VALID
+         -ATE: SHARE UPDATE EXCLUSIVE ([VALIDATE](https://www.postgresql.
+         -org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CO
+         -NSTRAINT)) | wall 0.596 s / 0.570 s | the only scan (VALIDATE) 
+         -allows writes; SET NOT NULL skips its scan because a valid CHEC
+         -K exists | `attnotnull` = t | DROP NOT NULL / drop the CHECK | 
+      85 -| 6 [`06_swap.sql`](demo/migration/06_swap.sql) | one tx: LOCK 
+         -orders, then order_items → drop old FK, `orders_pkey` → `ADD PR
+         -IMARY KEY USING INDEX orders_uuid_uq` → `REPLICA IDENTITY USING
+         - INDEX orders_id_uq` (D8) → two FKs NOT VALID, ON DELETE copied
+         - (D7) | ACCESS EXCLUSIVE on both ([LOCK](https://www.postgresql
+         -.org/docs/18/sql-lock.html), [USING INDEX](https://www.postgres
+         -ql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABL
+         -E-CONSTRAINT-USING-INDEX)) | **3.430 ms** before COMMIT, 7.189 
+         -ms including COMMIT | metadata only (D15); writers queue for ms
+         -; the legacy id stays unique, NOT NULL and indexed | PK = `uuid
+         -`; `orders.id` NOT NULL still present (D13) | `99_rollback_swap
+         -.sql`, see §8 |                                                
+      86 -| 6b [`06b_validate_fks.sql`](demo/migration/06b_validate_fks.s
+         -ql) | VALIDATE both FKs, check `orders.id` NOT NULL | SHARE UPD
+         -ATE EXCLUSIVE on order_items, ROW SHARE on orders ([VALIDATE](h
+         -ttps://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTER
+         -TABLE-DESC-VALIDATE-CONSTRAINT)) | wall 0.728 s | allows writes
+         -; NOT VALID FKs already check new rows | `convalidated` = t | n
+         -one needed |                                                   
+      76 +| 1 [`01_add_columns.sql`](demo/migration/01_add_columns.sql) |
+         + `ADD COLUMN uuid`, then `SET DEFAULT uuidv7()` separately, the
+         +n `ADD COLUMN order_uuid` | ACCESS EXCLUSIVE ([ALTER TABLE](htt
+         +ps://www.postgresql.org/docs/18/sql-altertable.html)); no defau
+         +lt → no rewrite ([notes](https://www.postgresql.org/docs/18/sql
+         +-altertable.html#SQL-ALTERTABLE-NOTES)); SET DEFAULT affects on
+         +ly new rows ([SET DEFAULT](https://www.postgresql.org/docs/18/s
+         +ql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-DEFAULT)) | 0.5
+         +79 / 0.568 | catalog only; old INSERTs stay valid (nullable col
+         +umns) | filenodes unchanged (E1) | drop the columns |          
+      77 +| 2 [`02_sync_trigger.sql`](demo/migration/02_sync_trigger.sql)
+         + | BEFORE INSERT OR UPDATE OF order_id trigger fills `order_uui
+         +d` | SHARE ROW EXCLUSIVE ([explicit locking](https://www.postgr
+         +esql.org/docs/18/explicit-locking.html#LOCKING-TABLES)) | 0.543
+         + / 0.554 | brief; the app does not change | `order_uuid` = pare
+         +nt uuid | drop the trigger |                                   
+      78 +| 3a [`03a_backfill_orders.sql`](demo/migration/03a_backfill_or
+         +ders.sql) | `uuid = uuidv7(COALESCE(created_at, clock_timestamp
+         +()) - clock_timestamp())`, 5k ids/batch, COMMIT per batch, resu
+         +mable via `backfill_progress` (D6) | ROW EXCLUSIVE + row locks;
+         + VACUUM: SHARE UPDATE EXCLUSIVE ([VACUUM](https://www.postgresq
+         +l.org/docs/18/sql-vacuum.html)) | 4.042 / 28.903 | no conflict 
+         +with writers' ROW EXCLUSIVE; a row lock is held at most one bat
+         +ch | `uuid IS NULL` = 0 | leave the values, or drop the column 
+         +|                                                              
+      79 +| 3b [`03b_backfill_items.sql`](demo/migration/03b_backfill_ite
+         +ms.sql) | `order_uuid` by join, same batching, only after 3a is
+         + done | as 3a | 9.470 / 65.658 | as 3a; does not fire the trigg
+         +er | `order_uuid IS NULL` = 0 | as 3a |                        
+      80 +| 4 [`04_indexes.sql`](demo/migration/04_indexes.sql) | CIC uni
+         +que on `orders(uuid)` and `orders(id)`, plain on `order_items(o
+         +rder_uuid)`; first refuses if any session holds a snapshot olde
+         +r than 5 s | SHARE UPDATE EXCLUSIVE ([CIC](https://www.postgres
+         +ql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTL
+         +Y)) | 0.953 / 3.570 | allows writes; `lock_timeout = 0` because
+         + a cancel always leaves an INVALID index (E5) | `indisvalid` = 
+         +t for all 3 | `DROP INDEX CONCURRENTLY` ([DROP INDEX](https://w
+         +ww.postgresql.org/docs/18/sql-dropindex.html)) |               
+      81 +| 5 [`05a`](demo/migration/05a_not_null_orders.sql), [`05b`](de
+         +mo/migration/05b_not_null_items.sql) | CHECK NOT VALID → (05b: 
+         +final IS NULL sweep) → VALIDATE → SET NOT NULL → drop CHECK (D4
+         +, D5) | ADD/DROP CONSTRAINT and SET NOT NULL: ACCESS EXCLUSIVE,
+         + no scan ([SET NOT NULL](https://www.postgresql.org/docs/18/sql
+         +-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-NOT-NULL)); VALID
+         +ATE: SHARE UPDATE EXCLUSIVE ([VALIDATE](https://www.postgresql.
+         +org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CO
+         +NSTRAINT)) | 0.596+0.570 / 0.721+0.792 | the only scan (VALIDAT
+         +E) allows writes; SET NOT NULL skips its scan because a valid C
+         +HECK exists | `attnotnull` = t | DROP NOT NULL / drop the CHECK
+         + |                                                             
+      82 +| 6 [`06_swap.sql`](demo/migration/06_swap.sql) | one tx: LOCK 
+         +orders, then order_items → drop old FK, `orders_pkey` → `ADD PR
+         +IMARY KEY USING INDEX orders_uuid_uq` → `REPLICA IDENTITY USING
+         + INDEX orders_id_uq` (D8) → two FKs NOT VALID, ON DELETE copied
+         + (D7) | ACCESS EXCLUSIVE on both ([LOCK](https://www.postgresql
+         +.org/docs/18/sql-lock.html), [USING INDEX](https://www.postgres
+         +ql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABL
+         +E-CONSTRAINT-USING-INDEX)) | 0.698 / 0.733; **hold 3.430 / 3.76
+         +2 ms** | metadata only (D15); writers queue for ms; the legacy 
+         +id stays unique, NOT NULL and indexed | PK = `uuid`; `orders.id
+         +` NOT NULL still present (D13) | `99_rollback_swap.sql` (§8) | 
+      83 +| 6b [`06b_validate_fks.sql`](demo/migration/06b_validate_fks.s
+         +ql) | VALIDATE both FKs, check `orders.id` NOT NULL | SHARE UPD
+         +ATE EXCLUSIVE on order_items, ROW SHARE on orders ([VALIDATE](h
+         +ttps://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTER
+         +TABLE-DESC-VALIDATE-CONSTRAINT)) | 0.728 / 3.424 | allows write
+         +s; NOT VALID FKs already check new rows | `convalidated` = t | 
+         +none needed |                                                  
+      84  | 7 App | expose uuid; accept id or uuid | none | — | additive
+          | — | stop exposing uuid, until the point of no return |
+      85  | 8 Contract (not in the demo) | drop the trigger, drop `order_
+          items.order_id`, convert `orders_id_uq` to a UNIQUE constraint,
+           VACUUM | ACCESS EXCLUSIVE, brief; DROP COLUMN does not rewrite
+           ([notes](https://www.postgresql.org/docs/18/sql-altertable.htm
+          l#SQL-ALTERTABLE-NOTES)) | — | catalog only | — | none: one-way
+           |
+      86 
+     ...
+       97  | D6 / D14 | `uuidv7(COALESCE(created_at, clock_timestamp()) -
+            clock_timestamp())` | uuidv7 is STRICT (E2); the COALESCE kee
+           ps a NULL `created_at` from producing a NULL uuid ([UUID funct
+           ions](https://www.postgresql.org/docs/18/functions-uuid.html))
+            |
+       98  | D8 | Replica identity on `orders_id_uq` | CDC keys stay on t
+           he legacy id ([REPLICA IDENTITY](https://www.postgresql.org/do
+           cs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY)) |
+       99  | D12 | `orders_id_uq` stays a plain index until rollback is n
+           o longer needed | rollback by `USING INDEX` takes < 1 ms (E4a)
+            and is impossible once the index backs a constraint (E4b) |
+      103 -| D15 | The swap is metadata-only | measured 2 ms at 1M (E3) a
+          -nd 3.430 ms at 100k under load |                              
+      100 +| D15 | The swap is metadata-only | 2 ms in E3; 3.430 ms (100k
+          +) and 3.762 ms (1M) under load, so the hold does not grow with
+          + table size |                                                 
+      101 
+      102  ## 7. Why no writes are dropped
+      103 
+      104  1. **Old statements stay valid.** The new columns are nullable
+           . `uuid` gets a value from its default and `order_uuid` from t
+           he trigger, so the app's INSERT and UPDATE statements need no
+           change. The demo's load uses only legacy columns ([`demo/load/
+           `](demo/load/)).
+      108 -2. **A lock wait is a delay, not an error.** A writer that hit
+          -s a conflicting lock queues. It fails only if the app has its 
+          -own `lock_timeout` or `statement_timeout` shorter than the wai
+          -t `[CHECK: the app's statement_timeout is > 500 ms + hold]`. O
+          -nly the migration sets a short `lock_timeout`, so the migratio
+          -n is the side that gives up and retries ([lock_timeout](https:
+          -//www.postgresql.org/docs/18/runtime-config-client.html#GUC-LO
+          -CK-TIMEOUT)).                                                 
+      105 +2. **A lock wait is a delay, not an error.** A writer that hit
+          +s a conflicting lock queues. It fails only if the app's own `l
+          +ock_timeout` or `statement_timeout` is shorter than the wait; 
+          +§8 makes that a go/no-go check. Only the migration sets a shor
+          +t `lock_timeout`, so the migration is the side that gives up a
+          +nd retries ([lock_timeout](https://www.postgresql.org/docs/18/
+          +runtime-config-client.html#GUC-LOCK-TIMEOUT)).                
+      106  3. **The lock queue is bounded.** While the swap's `LOCK order
+           s` waits behind, say, a slow SELECT, every new request on `ord
+           ers` queues behind it ([explicit locking](https://www.postgres
+           ql.org/docs/18/explicit-locking.html)). `lock_timeout = 500ms`
+            caps that stall. The swap then rolls back and retries with ji
+           tter. Worst case per attempt: 500 ms of queued writes, not an
+           outage.
+      107  4. **Long work never takes a write-blocking lock.** The backfi
+           ll takes ROW EXCLUSIVE and row locks for one 5k batch. CIC and
+            VALIDATE take SHARE UPDATE EXCLUSIVE. None of these conflicts
+            with a writer's ROW EXCLUSIVE ([conflict table](https://www.p
+           ostgresql.org/docs/18/explicit-locking.html#LOCKING-TABLES)).
+      108  5. **Every ACCESS EXCLUSIVE step is catalog-only.** No rewrite
+            (E1), and no scan: SET NOT NULL relies on a valid CHECK, the
+           FKs are NOT VALID, and `USING INDEX` takes an already built in
+           dex on a NOT NULL column.
+      112 -6. **New constraints can't reject a legitimate write.** The 05
+          -b CHECK (`order_uuid IS NOT NULL`) is added only after every o
+          -rder has a uuid (3a done, and new orders get the default). The
+          - trigger therefore always finds a value. Adding the CHECK wait
+          -s for every open writer on `order_items`, so the R1 straggler 
+          -has committed before the sweep runs.                          
+      113 -7. **The legacy key keeps working after the swap.** `orders.id
+          -` keeps its NOT NULL (D13), stays unique through `orders_id_uq
+          -`, and is still enforced by the `order_id` FK. Reads and updat
+          -es by id are unchanged.                                       
+      114 -8. **Deadlock edge.** The swap locks `orders` and then `order_
+          -items`. An app transaction that writes `order_items` first and
+          - then `orders` could form a cycle with it. PostgreSQL then abo
+          -rts one of the two, and which one is hard to predict ([deadloc
+          -ks](https://www.postgresql.org/docs/18/explicit-locking.html#L
+          -OCKING-DEADLOCKS)). Mitigation: keep the swap's `lock_timeout`
+          - (500 ms) below `deadlock_timeout` (default 1 s, [deadlock_tim
+          -eout](https://www.postgresql.org/docs/18/runtime-config-locks.
+          -html#GUC-DEADLOCK-TIMEOUT)), so the swap times out before any 
+          -deadlock check runs and the app transaction proceeds. The demo
+          -'s load always touches `orders` first, so this cannot happen t
+          -here. Note: the demo sets `deadlock_timeout=100ms` for lock-wa
+          -it logging (`docker-compose.yml`), which is below 500 ms. Prod
+          -uction must keep it above `lock_timeout` `[CHECK: production d
+          -eadlock_timeout]`.                                            
+      109 +6. **New constraints can't reject a legitimate write.** The 05
+          +b CHECK is added only after every order has a uuid (3a done, a
+          +nd new orders get the default), so the trigger always finds a 
+          +value. Adding the CHECK waits for every open writer on `order_
+          +items`, so the R1 straggler has committed before the sweep run
+          +s.                                                            
+      110 +7. **The legacy key keeps working after the swap.** `orders.id
+          +` keeps its NOT NULL (D13), stays unique through `orders_id_uq
+          +`, and is still enforced by the `order_id` FK.                
+      111 +8. **Deadlock edge.** The swap locks `orders` and then `order_
+          +items`. An app transaction that writes `order_items` first and
+          + then `orders` could form a cycle with it. PostgreSQL then abo
+          +rts one of the two, and which one is hard to predict ([deadloc
+          +ks](https://www.postgresql.org/docs/18/explicit-locking.html#L
+          +OCKING-DEADLOCKS)). Mitigation: keep the swap's `lock_timeout`
+          + (500 ms) below `deadlock_timeout` (default 1 s, [deadlock_tim
+          +eout](https://www.postgresql.org/docs/18/runtime-config-locks.
+          +html#GUC-DEADLOCK-TIMEOUT)), so the swap times out before any 
+          +deadlock check runs and the app transaction proceeds. The demo
+          +'s load always touches `orders` first, so this cannot happen t
+          +here. The demo sets `deadlock_timeout=100ms` only for lock-wai
+          +t logging (`docker-compose.yml`).                             
+      112 
+      113  ## 8. Operations
+      114 
+      118 -**Monitoring during the run**                                 
+      119 -                                                              
+      120 -| What | Where | Act when |                                   
+      115 +| Monitor | Where | Act when |                                
+      116  |---|---|---|
+      122 -| Lock waits, blocked sessions | `pg_stat_activity` (`wait_eve
+          -nt_type = 'Lock'`), `pg_locks`; `log_lock_waits` | anything wa
+          -its > 500 ms behind a migration step |                        
+      117 +| Lock waits, blocked sessions | `pg_stat_activity` (`wait_eve
+          +nt_type = 'Lock'`), `pg_locks`, `log_lock_waits` | anything wa
+          +its > 500 ms behind a migration step |                        
+      118  | Snapshot holders (they block CIC) | `pg_stat_activity.backen
+           d_xmin` | any before step 4 (D3) |
+      124 -| Replica lag | `pg_stat_replication.replay_lag` | over budget
+          - → pause the backfill (#11) |                                 
+      125 -| WAL / slot retention | `pg_replication_slots`, `max_slot_wal
+          -_keep_size` ([setting](https://www.postgresql.org/docs/18/runt
+          -ime-config-replication.html#GUC-MAX-SLOT-WAL-KEEP-SIZE)) | ret
+          -ained WAL nears the cap |                                     
+      126 -| Disk and bloat | free space, `pg_stat_user_tables.n_dead_tup
+          -` | headroom below the §3 estimates |                         
+      127 -| App errors and latency | app metrics; failed-transaction cou
+          -nt | any increase → stop at the next phase boundary |         
+      119 +| Replica lag; WAL kept by slots | `pg_stat_replication.replay
+          +_lag`; `pg_replication_slots`, [`max_slot_wal_keep_size`](http
+          +s://www.postgresql.org/docs/18/runtime-config-replication.html
+          +#GUC-MAX-SLOT-WAL-KEEP-SIZE) | lag over budget → pause the bac
+          +kfill (#11); retained WAL nears the cap |                     
+      120 +| Disk, bloat, throughput | free space, `pg_stat_user_tables.n
+          +_dead_tup`, tx/s against baseline | headroom below §3; tx/s < 
+          +80% of baseline → slow the backfill (smaller batches, longer s
+          +leep) |                                                       
+      121 +| App errors and latency | app metrics, failed-transaction cou
+          +nt | any increase → stop at the next phase boundary |         
+      122 
+      129 -**Go/no-go before each ACCESS EXCLUSIVE step and before step 4
+          -:** no transaction older than a few seconds; replica lag withi
+          -n budget; disk headroom ≥ §3 estimate; previous phase verified
+          - (§5 "Verify" column); subscribers already have the DDL (DDL i
+          -s not replicated, [restrictions](https://www.postgresql.org/do
+          -cs/18/logical-replication-restrictions.html)).                
+      123 +**Go/no-go before each ACCESS EXCLUSIVE step and before step 4
+          +:**                                                           
+      124 +- No transaction older than a few seconds.                    
+      125 +- Replica lag within budget.                                  
+      126 +- Disk headroom ≥ the §3 estimates.                           
+      127 +- The previous phase is verified (§5, "Verify" column).       
+      128 +- Subscribers already have the DDL, because DDL is not replica
+          +ted ([restrictions](https://www.postgresql.org/docs/18/logical
+          +-replication-restrictions.html)).                             
+      129 +- **The app's `statement_timeout` and `lock_timeout` are > 500
+          + ms plus the swap hold (or unset).**                          
+      130 +- **Production `deadlock_timeout` > 500 ms (default 1 s).**   
+      131 
+      131 -**Rollback**                                                  
+      132 -                                                              
+      133 -| After phase | Rollback | Lock / time | Possible? |          
+      132 +| Rollback after | How | Lock / time | Possible? |            
+      133  |---|---|---|---|
+      135 -| 1–3 | drop trigger, drop new columns | ACCESS EXCLUSIVE, bri
+          -ef | yes |                                                    
+      134 +| 1–3 | drop the trigger and the new columns | ACCESS EXCLUSIV
+          +E, brief | yes |                                              
+      135  | 4–5 | `DROP INDEX CONCURRENTLY`; drop NOT NULL | SHARE UPDAT
+           E EXCLUSIVE / brief ACCESS EXCLUSIVE | yes |
+      137 -| 6 / 6b | [`99_rollback_swap.sql`](demo/migration/99_rollback
+          -_swap.sql): drop uuid FK, drop uuid PK, `ADD PRIMARY KEY USING
+          - INDEX orders_id_uq` (E4a) | ACCESS EXCLUSIVE, `[CHECK: rollba
+          -ck ms]` | yes, while `orders_id_uq` is a plain index (D12) |  
+      136 +| 6 / 6b | [`99_rollback_swap.sql`](demo/migration/99_rollback
+          +_swap.sql): drop uuid FK, drop uuid PK, `ADD PRIMARY KEY USING
+          + INDEX orders_id_uq` (E4a) | ACCESS EXCLUSIVE; `[CHECK: rollba
+          +ck ms; results/raw/demo/rollback_1M.txt is empty]` | yes, whil
+          +e `orders_id_uq` is a plain index (D12) |                     
+      137  | 7 | stop exposing uuid, then as above | as above | yes, **un
+           til uuids reach other systems** |
+      139 -| **Point of no return** | uuids handed out (step 7), or `orde
+          -rs_id_uq` converted to a constraint (E4b), or step 8 run | — |
+          - **no: fix forward** |                                        
+      138 +| **Point of no return** | uuids handed out (step 7), `orders_
+          +id_uq` converted to a constraint (E4b), or step 8 run | — | **
+          +no: fix forward** |                                           
+      139 
+      141 -**Timeline at 500M (estimate, from §3 and the 100k phase wall 
+          -times × 5,000)**                                              
+      140 +**Timeline at 500M (estimate):** each 1M phase wall time × 500
+          +, with the 100k-based figure (× 5,000) for comparison.        
+      141 
+      143 -| Phase | Estimate | Basis |                                  
+      144 -|---|---|---|                                                 
+      145 -| 0 Prep | hours, ahead of time | ops work |                  
+      146 -| 1, 2 | seconds | catalog only |                             
+      147 -| 3a | ~5.6 h | 24,740 rows/s |                               
+      148 -| 3b | ~13.2 h | 21,119 rows/s, 1B items |                    
+      149 -| 4 | ~1.3 h | 0.953 s × 5,000. CIC is not linear and is I/O-b
+          -ound: `[CHECK]` |                                             
+      150 -| 5a + 5b | ~1.6 h | (0.596 + 0.570) s × 5,000 (the VALIDATE s
+          -cans) |                                                       
+      151 -| 6 | ms | metadata only (D15) |                              
+      152 -| 6b | ~1 h | 0.728 s × 5,000 |                               
+      153 -| **Total** | **~23 h of background work, plus replica throttl
+          -ing** | spread over several days with go/no-go between phases 
+          -|                                                             
+      142 +| Phase | From 1M | From 100k | Note |                        
+      143 +|---|---|---|---|                                             
+      144 +| 0 Prep; 1, 2 | hours ahead; seconds | same | catalog only | 
+      145 +| 3a / 3b | 4.0 h / 9.1 h | 5.6 h / 13.2 h | §3 rates; slower 
+          +with replica throttling |                                     
+      146 +| 4 | 0.5 h (3.570 s × 500) | 1.3 h | not linear, I/O-bound; r
+          +ough estimate only |                                          
+      147 +| 5a + 5b | 0.2 h | 1.6 h | the VALIDATE scans |              
+      148 +| 6 / 6b | ms / 0.5 h | ms / 1.0 h | |                        
+      149 +| **Total** | **~14 h** | **~23 h** | spread over several days
+          +, with go/no-go between phases |                              
+      150 
+      151  ## 9. Validation
+      152 
+      157 -**Setup** ([`demo/`](demo/)): Docker, `postgres:18` (18.7). [`
+          -seed.sql`](demo/seed.sql): 100k orders, 2 items each, 1 in 1,0
+          -00 with a NULL `created_at`, plus an index on `order_items(ord
+          -er_id)` (D16). The load is pgbench with 8 clients and 2 thread
+          -s: 50% insert (order + 2 items), 30% update by id, 20% read by
+          - id. `--max-tries=1`, per-second aggregates. [`run.sh`](demo/r
+          -un.sh) runs the phases under load, with a 10 s idle baseline b
+          -efore and a 10 s idle "after" window. Raw output: [`results/ra
+          -w/demo/100000_20261210T103400Z/`](results/raw/demo/100000_2026
+          -1210T103400Z/). The first attempt failed on a Windows path bug
+          - (folder `100000_20261210T103236Z` kept), fixed in commit 9bad
+          -ac5.                                                          
+      153 +**Setup** ([`demo/`](demo/)): Docker, `postgres:18` (18.7). [`
+          +seed.sql`](demo/seed.sql): N orders, 2 items each, 1 in 1,000 
+          +with a NULL `created_at`, plus an index on `order_items(order_
+          +id)` (D16). The load is pgbench with 8 clients and 2 threads: 
+          +50% insert (order + 2 items), 30% update by id, 20% read by id
+          +. `--max-tries=1`, per-second aggregates. [`run.sh`](demo/run.
+          +sh) runs the phases under load, with a 10 s idle baseline befo
+          +re and a 10 s idle "after" window. The first 100k attempt fail
+          +ed on a Windows path bug (folder `100000_20261210T103236Z` kep
+          +t), fixed in commit 9badac5.                                  
+      154 
+      159 -**Results, 100k** ([`results/summary.csv`](results/summary.csv
+          -)). Latency is the max over 1-second buckets that overlap the 
+          -phase, so short phases share buckets with their neighbours and
+          - the values are upper bounds.                                 
+      155 +Results: 100k from [`100000_20261210T103400Z/summary.csv`](res
+          +ults/raw/demo/100000_20261210T103400Z/summary.csv); 1M from [`
+          +1000000_20261210T103652Z/summary.csv`](results/raw/demo/100000
+          +0_20261210T103652Z/summary.csv) (= [`results/summary.csv`](res
+          +ults/summary.csv)). Latency is the max over 1-second buckets t
+          +hat overlap the phase, so short phases share buckets with thei
+          +r neighbours and the values are upper bounds. Failed tx = 0 in
+          + every row of both runs.                                      
+      156 
+      161 -| Phase | Duration s | Max latency ms | Failed tx | Tx | Min t
+          -x/s |                                                         
+      162 -|---|---|---|---|---|---|                                     
+      163 -| baseline | 10.184 | 8.9 | 0 | 81,784 | 6,810 |              
+      164 -| 01_add_columns | 0.579 | 3.8 | 0 | 6,690 | 6,690 |          
+      165 -| 02_sync_trigger | 0.543 | 31.4 | 0 | 13,126 | 6,436 |       
+      166 -| 03a_backfill_orders | 4.042 | 31.4 | 0 | 32,922 | 6,359 |   
+      167 -| 03b_backfill_items | 9.470 | 11.0 | 0 | 68,130 | 6,359 |    
+      168 -| 04_indexes | 0.953 | 8.0 | 0 | 12,742 | 6,178 |             
+      169 -| 05a_not_null_orders | 0.596 | 8.0 | 0 | 12,603 | 6,178 |    
+      170 -| 05b_not_null_items | 0.570 | 8.1 | 0 | 12,577 | 6,152 |     
+      171 -| 06_swap | 0.698 | 8.1 | 0 | 6,152 | 6,152 |                 
+      172 -| 06b_validate_fks | 0.728 | 7.9 | 0 | 6,837 | 6,837 |        
+      173 -| after | 10.136 | 26.0 | 0 | 78,881 | 6,837 |                
+      174 -| **1M run** | `[CHECK: 1M]` | | | | |                        
+      157 +| Phase | 100k s | max ms | tx | min tx/s | 1M s | max ms | tx
+          + | min tx/s |                                                 
+      158 +|---|---|---|---|---|---|---|---|---|                         
+      159 +| baseline | 10.184 | 8.9 | 81,784 | 6,810 | 10.151 | 11.0 | 7
+          +9,112 | 6,694 |                                               
+      160 +| 01_add_columns | 0.579 | 3.8 | 6,690 | 6,690 | 0.568 | 11.0 
+          +| 13,248 | 6,411 |                                            
+      161 +| 02_sync_trigger | 0.543 | 31.4 | 13,126 | 6,436 | 0.554 | 8.
+          +3 | 6,411 | 6,411 |                                           
+      162 +| 03a_backfill_orders | 4.042 | 31.4 | 32,922 | 6,359 | 28.903
+          + | 102.3 | 184,655 | 4,968 |                                  
+      163 +| 03b_backfill_items | 9.470 | 11.0 | 68,130 | 6,359 | 65.658 
+          +| 103.6 | 420,867 | 4,773 |                                   
+      164 +| 04_indexes | 0.953 | 8.0 | 12,742 | 6,178 | 3.570 | 65.5 | 3
+          +1,420 | 5,748 |                                               
+      165 +| 05a_not_null_orders | 0.596 | 8.0 | 12,603 | 6,178 | 0.721 |
+          + 14.2 | 12,465 | 6,016 |                                      
+      166 +| 05b_not_null_items | 0.570 | 8.1 | 12,577 | 6,152 | 0.792 | 
+          +14.2 | 6,016 | 6,016 |                                        
+      167 +| 06_swap | 0.698 | 8.1 | 6,152 | 6,152 | 0.733 | 8.9 | 6,294 
+          +| 6,294 |                                                     
+      168 +| 06b_validate_fks | 0.728 | 7.9 | 6,837 | 6,837 | 3.424 | 27.
+          +0 | 32,562 | 5,809 |                                          
+      169 +| after | 10.136 | 26.0 | 78,881 | 6,837 | 10.123 | 22.5 | 72,
+          +466 | 5,922 |                                                 
+      170 
+      176 -- Whole run: 782,257 transactions, 0 failed, 0 serialization o
+          -r deadlock failures, pgbench exit 0 (`pgbench.txt`). No phase 
+          -hit `lock_timeout` (no 55P03 in any phase log).               
+      177 -- **Swap hold:** 3.430 ms ([`results/raw/demo/100000_20261210T
+          -103400Z/swap_lock_held_ms`](results/raw/demo/100000_20261210T1
+          -03400Z/swap_lock_held_ms)), measured from just after `LOCK ord
+          -ers` to just before `COMMIT`; 7.189 ms including COMMIT. E3's 
+          -2 ms at 1M also included the lock wait, so the two numbers are
+          - not measured the same way. 1M: `[CHECK: 1M swap ms]`.        
+      178 -- **Latency cost:** max 31.4 ms during the trigger/backfill ph
+          -ases vs 8.9 ms at baseline. The **"after" phase is still at 26
+          -.0 ms vs 8.9 ms**: every write now maintains 2 FKs instead of 
+          -1, the sync trigger, and 2 extra indexes (the uuid PK and `ord
+          -er_items(order_uuid)`). This cost stays until the contract ste
+          -p (8). Throughput after (min 6,837 tx/s) is back at baseline. 
+      179 -- **Verify** ([`verify.sql`](demo/verify.sql)), 10/10 PASS: no
+          - NULL `uuid`; no NULL `order_uuid`; `order_uuid` matches the p
+          -arent; both columns NOT NULL; PK on `orders(uuid)`; both FKs v
+          -alidated; no INVALID indexes; `orders.id` NOT NULL constraint 
+          -present; replica identity = `orders_id_uq`; `orders_id_uq` is 
+          -a plain index.                                                
+      171 +- **pgbench totals:** 100k: 782,257 tx in 110 s, 0 failed, 7,1
+          +12 tps. 1M: 3,778,073 tx in 560 s, 0 failed, 6,747 tps. Both h
+          +ad 0 serialization or deadlock failures and exited 0. No phase
+          + in either run hit `lock_timeout` (no 55P03 in any log).      
+      172 +- **Swap hold** ([100k](results/raw/demo/100000_20261210T10340
+          +0Z/swap_lock_held_ms), [1M](results/raw/demo/1000000_20261210T
+          +103652Z/swap_lock_held_ms)): 3.430 / 3.762 ms, measured from j
+          +ust after `LOCK orders` to just before `COMMIT`. Including COM
+          +MIT: 7.189 / 16.776 ms. E3's 2 ms also included the lock wait,
+          + so it was not measured the same way.                         
+      173 +- **Backfill cost at 1M:** max latency rose to 102–104 ms (bas
+          +eline 11.0), and min tx/s fell to 4,773 (71.3% of baseline). T
+          +his **misses the 80% requirement**; the fix is more throttling
+          + (§8, §10). At 100k the worst phase was 90.3%.                
+      174 +- **Latency after the swap:** "after" max is 26.0 ms vs 8.9 ms
+          + (100k) and 22.5 ms vs 11.0 ms (1M); min tx/s after is 88.5% o
+          +f baseline at 1M. Every write now maintains 2 FKs instead of 1
+          +, the sync trigger, and 2 extra indexes (the uuid PK and `orde
+          +r_items(order_uuid)`). This cost stays until the contract step
+          + (8).                                                         
+      175 +- **Verify** ([`verify.sql`](demo/verify.sql)), 10/10 PASS in 
+          +both runs: no NULL `uuid`; no NULL `order_uuid`; `order_uuid` 
+          +matches the parent; both columns NOT NULL; PK on `orders(uuid)
+          +`; both FKs validated; no INVALID indexes; `orders.id` NOT NUL
+          +L constraint present; replica identity = `orders_id_uq`; `orde
+          +rs_id_uq` is a plain index.                                   
+      176 
+      177  **What the demo does NOT prove**
+      182 -                                                              
+      183 -- Scale: 100k rows fit in RAM; the 500M timings in §3 and §8 a
+          -re extrapolations.                                            
+      178 +- Scale: 1M rows fit in RAM; the 500M figures are extrapolatio
+          +ns.                                                           
+      179 +- WAL volume was not measured. §3 is computed only.           
+      180  - No replica, no CDC, no subscribers: replay lag, WAL retentio
+           n and the trigger on subscribers are untested (D10).
+      185 -- No long-running app transactions. The lock-queue stall and t
+          -he swap's retry path never triggered (0 retries).             
+      181 +- No long-running app transactions. The lock-queue stall and t
+          +he retry path never triggered (0 retries in both runs).       
+      182  - The deadlock edge (§7.8) cannot happen with this load.
+      183  - "No dropped writes" rests on pgbench's failure count, not on
+            reconciling every committed row.
+      184  - Reads and writes by uuid (step 7) and the contract step (8)
+           are not exercised.
+      189 -- Rollback (99) is not timed yet: `[CHECK: rollback ms]`.     
+      185 +- Rollback is not timed under load (run by hand, without load)
+          +.                                                             
+      186  - Latency is per 1-second bucket, so short stalls inside a buc
+           ket are only bounded, not measured.
+      187 
+      188  ## 10. Risks and open questions
+     ...
+      190  | Risk / question | Impact | Mitigation / status |
+      191  |---|---|---|
+      192  | FK on a plain unique index is undocumented (D12, E3) | a fut
+           ure PG version could reject it or change its behaviour | short
+            transition window; convert to a UNIQUE constraint once rollba
+           ck is no longer needed; re-test on each upgrade |
+      193 +| Backfill throughput dip: 71% of baseline at 1M | misses the 
+          +80% requirement; worse when I/O-bound | smaller batches, a lon
+          +ger `BACKFILL_SLEEP`, throttle on tx/s and replica lag; re-mea
+          +sure |                                                        
+      194  | Bloat: ≤ 130 GB of dead tuples (§3) | disk, slower scans | p
+           lain VACUUM between chunks; never VACUUM FULL (#2) |
+      198 -| WAL ≥ ~240 GB; slots retain it | disk full on the primary | 
+          -`max_slot_wal_keep_size`; throttle the backfill on lag (#3, #1
+          -1) |                                                          
+      195 +| WAL ≥ ~240 GB (estimate); slots retain it | disk full on the
+          + primary | `max_slot_wal_keep_size`, throttle on lag (#3, #11)
+          +. **Future work:** measure WAL bytes per run with `pg_current_
+          +wal_lsn()` |                                                  
+      196  | CDC receives ~500M + ~1B UPDATE events | consumer lag | tell
+            consumers ahead of time; keys stay on id (D8, #4) |
+      197  | Subscribers don't get the DDL or fire the trigger | `order_u
+           uid` NULL on subscribers | DDL on subscribers first; `ENABLE A
+           LWAYS` the trigger or publish `order_uuid` (#5) |
+      201 -| CIC cancelled → INVALID index | wasted hours at 500M | `lock
+          -_timeout = 0`, snapshot pre-check, `DROP INDEX CONCURRENTLY` +
+          - retry (D3) |                                                 
+      202 -| Deadlock with app transactions that lock `order_items` first
+          - | one app transaction aborted | `lock_timeout` < `deadlock_ti
+          -meout` (§7.8) |                                               
+      203 -| Write latency stays higher until the contract step | 26 ms v
+          -s 8.9 ms max in the demo | schedule step 8 soon after the poin
+          -t of no return |                                              
+      198 +| CIC cancelled → INVALID index | hours wasted at 500M | `lock
+          +_timeout = 0`, snapshot pre-check, `DROP INDEX CONCURRENTLY` +
+          + retry (D3) |                                                 
+      199 +| Deadlock with app transactions that lock `order_items` first
+          + | one app transaction aborted | `lock_timeout` < `deadlock_ti
+          +meout`, as a go/no-go (§7.8, §8) |                            
+      200 +| Write latency stays higher until the contract step | 26 ms v
+          +s 8.9 ms max (100k) | schedule step 8 soon after the point of 
+          +no return |                                                   
+      201  | 03b's guard (`EXISTS … uuid IS NULL`) is a full scan of `ord
+           ers` | minutes at 500M | fine in the demo; at 500M use the 03a
+            progress row plus the VALIDATEd CHECK from 5a instead |
+      205 -| Hold time at 500M | unknown | expected flat (D15) `[CHECK: 1
+          -M result]` |                                                  
+      202  | Lock level of `REPLICA IDENTITY` and of `CREATE OR REPLACE T
+           RIGGER` on an existing trigger | unsure | covered: ACCESS EXCL
+           USIVE is already held / the step is brief |
+      203 
+      204  ## 11. How I used AI
+      205 
+      210 -- Claude critiqued my draft plan (#1–#12). I accepted most fin
+          -dings and logged them as D#. Where I disagreed, or where eithe
+          -r of us was wrong, I logged an R# row ([`notes/decisions.md`](
+          -notes/decisions.md)).                                         
+      211 -- Claims marked "unsure" were tested, not trusted (D11, E1–E5)
+          -. Two errors were caught this way: my pushback on #1 (R1) and 
+          -my E5a scenario (R5). One AI prediction was wrong (R6).       
+      212 -- Claude Code wrote the demo scripts one file at a time, and I
+          - reviewed each one. I ran the measured runs myself.           
+      213 -- Sessions: [`ai-history/`](ai-history/) (`01-critique.txt`, `
+          -02-experiments.txt`, `03-demo.txt`).                          
+      206 +- The draft plan was prepared with AI help in a separate plann
+          +ing session ([`ai-history/README.md`](ai-history/README.md)). 
+      207 +- Claude Code critiqued it ([`01-critique.txt`](ai-history/01-
+          +critique.txt)). Accepted findings became D#. Disagreements, an
+          +d errors on either side, became R# rows ([`notes/decisions.md`
+          +](notes/decisions.md)): my wrong pushback (R1), my wrong E5a s
+          +cenario (R5), a wrong AI prediction (R6).                     
+      208 +- Claude Code ran the experiments and I reviewed the output ([
+          +`02-experiments.txt`](ai-history/02-experiments.txt)). It wrot
+          +e the demo files, and I reviewed them one by one ([`03-demo.tx
+          +t`](ai-history/03-demo.txt)).                                 
+      209 +- I ran the demo runs myself.                                 
+      210 
+      211  ## References (PostgreSQL 18)
+      212 
+      217 -- Explicit locking, lock conflicts, deadlocks: https://www.pos
+          -tgresql.org/docs/18/explicit-locking.html                     
+      218 -- ALTER TABLE (lock levels, notes, SET DEFAULT, ADD CONSTRAINT
+          - … USING INDEX, VALIDATE, SET NOT NULL, REPLICA IDENTITY): htt
+          -ps://www.postgresql.org/docs/18/sql-altertable.html           
+      219 -- CREATE INDEX (CONCURRENTLY, fillfactor): https://www.postgre
+          -sql.org/docs/18/sql-createindex.html                          
+      220 -- DROP INDEX: https://www.postgresql.org/docs/18/sql-dropindex
+          -.html                                                         
+      221 -- LOCK: https://www.postgresql.org/docs/18/sql-lock.html      
+      222 -- CALL (transaction control in procedures): https://www.postgr
+          -esql.org/docs/18/sql-call.html                                
+      223 -- VACUUM / routine vacuuming: https://www.postgresql.org/docs/
+          -18/sql-vacuum.html, https://www.postgresql.org/docs/18/routine
+          --vacuuming.html                                               
+      224 -- lock_timeout: https://www.postgresql.org/docs/18/runtime-con
+          -fig-client.html#GUC-LOCK-TIMEOUT                              
+      225 -- deadlock_timeout: https://www.postgresql.org/docs/18/runtime
+          --config-locks.html#GUC-DEADLOCK-TIMEOUT                       
+      226 -- max_slot_wal_keep_size: https://www.postgresql.org/docs/18/r
+          -untime-config-replication.html#GUC-MAX-SLOT-WAL-KEEP-SIZE     
+      227 -- Logical replication restrictions: https://www.postgresql.org
+          -/docs/18/logical-replication-restrictions.html                
+      228 -- UUID functions (uuidv7): https://www.postgresql.org/docs/18/
+          -functions-uuid.html                                           
+      229 -- UUID type: https://www.postgresql.org/docs/18/datatype-uuid.
+          -html                                                          
+      230 -- Page layout: https://www.postgresql.org/docs/18/storage-page
+          --layout.html                                                  
+      231 -- CREATE TABLE, REFERENCES: https://www.postgresql.org/docs/18
+          -/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES        
+      232 -- Read Committed isolation: https://www.postgresql.org/docs/18
+          -/transaction-iso.html#XACT-READ-COMMITTED                     
+      233 -- pgbench: https://www.postgresql.org/docs/18/pgbench.html    
+      213 +- Locking, conflicts, deadlocks: [explicit-locking](https://ww
+          +w.postgresql.org/docs/18/explicit-locking.html) · [LOCK](https
+          +://www.postgresql.org/docs/18/sql-lock.html) · [lock_timeout](
+          +https://www.postgresql.org/docs/18/runtime-config-client.html#
+          +GUC-LOCK-TIMEOUT) · [deadlock_timeout](https://www.postgresql.
+          +org/docs/18/runtime-config-locks.html#GUC-DEADLOCK-TIMEOUT)   
+      214 +- DDL: [ALTER TABLE](https://www.postgresql.org/docs/18/sql-al
+          +tertable.html) (notes, SET DEFAULT, ADD CONSTRAINT … USING IND
+          +EX, VALIDATE, SET NOT NULL, REPLICA IDENTITY) · [CREATE INDEX]
+          +(https://www.postgresql.org/docs/18/sql-createindex.html) · [D
+          +ROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.ht
+          +ml) · [CREATE TABLE REFERENCES](https://www.postgresql.org/doc
+          +s/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) · 
+          +[CALL](https://www.postgresql.org/docs/18/sql-call.html)      
+      215 +- Storage and maintenance: [VACUUM](https://www.postgresql.org
+          +/docs/18/sql-vacuum.html) · [routine vacuuming](https://www.po
+          +stgresql.org/docs/18/routine-vacuuming.html) · [page layout](h
+          +ttps://www.postgresql.org/docs/18/storage-page-layout.html) · 
+          +[uuid type](https://www.postgresql.org/docs/18/datatype-uuid.h
+          +tml) · [UUID functions](https://www.postgresql.org/docs/18/fun
+          +ctions-uuid.html)                                             
+      216 +- Replication and isolation: [logical replication restrictions
+          +](https://www.postgresql.org/docs/18/logical-replication-restr
+          +ictions.html) · [max_slot_wal_keep_size](https://www.postgresq
+          +l.org/docs/18/runtime-config-replication.html#GUC-MAX-SLOT-WAL
+          +-KEEP-SIZE) · [Read Committed](https://www.postgresql.org/docs
+          +/18/transaction-iso.html#XACT-READ-COMMITTED)                 
+      217 +- Tools: [pgbench](https://www.postgresql.org/docs/18/pgbench.
+          +html)                                                         
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● A new folder, 1000000_20261210T104846Z, appeared while I was editing. You
+  asked for the newest 1M run, so I'm checking it now.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The new run is still going (at 03a with batches=2), so the doc keeps citing
+  the last complete run, 1000000_20261210T103652Z. rollback_1M.txt now has a
+  result, 3.159 ms, which I'll fill in before trimming the doc under 200 lines. 
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Undoing that join, since turning the paragraph into a table row breaks the §3
+  table; I'll trim by dropping the blank lines after headings instead. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Update(DESIGN.md)
+  ⎿  Added 1 line
+      111  | App errors and latency | app metrics, failed-transaction cou
+           nt | any increase → stop at the next phase boundary |
+      112 
+      113  **Go/no-go before each ACCESS EXCLUSIVE step and before step 4
+           :** no transaction older than a few seconds; replica lag withi
+           n budget; disk headroom ≥ the §3 estimates; the previous phase
+            is verified (§5, "Verify" column); subscribers already have t
+           he DDL, because DDL is not replicated ([restrictions](https://
+           www.postgresql.org/docs/18/logical-replication-restrictions.ht
+           ml)).
+      114 +                                                              
+      115  **Required settings (go/no-go):** the app's `statement_timeout
+           ` and `lock_timeout` are > 500 ms plus the swap hold (or unset
+           ); production `deadlock_timeout` > 500 ms (default 1 s).
+      116 
+      117  | Rollback after | How | Lock / time | Possible? |
+
+● I applied your review to DESIGN.md. It's now 190 lines and every [CHECK] is
+  resolved. No other file was changed.
+
+  Before you rely on it:
+  - The 1M run misses your 80% requirement. Lowest throughput during the
+    backfill was 4,773 tx/s (71.3% of baseline) in 03b and 4,968 tx/s (74.2%) in
+    03a. Max latency was about 103 ms against an 11 ms baseline. I marked this
+    ❌ in §2 and §9, put it in the §1 summary, and added it as a risk in §10
+    (mitigation: throttle the backfill harder).
+  - Which 1M run the doc uses: 1000000_20261210T104846Z appeared while I was
+    working. It has batches=2, stopped at 03a, and has no summary file, so it's
+    either still running or it died. The doc uses 1000000_20261210T103652Z, the
+    newest complete run, which is also what results/summary.csv holds. If you
+    meant the newer run, I'll switch once it finishes.
+  - ai-history/README.md doesn't exist yet. §11 links to it as you asked, so the
+    link is broken until you add the file.
+
+  Changes:
+  1. AI use (§1, §11): reworded to your split: AI-helped draft plan, Claude Code
+     critique (01), experiments that you reviewed (02), demo files you reviewed
+     one by one (03), and you ran the demo.
+  2. [CHECK] placeholders:
+     - 80% threshold: kept as your requirement.
+     - Items per order: 2, stated as an assumption in §2 and §3.
+     - WAL: marked as not measured in §9; listed as future work in §10.
+     - statement_timeout and deadlock_timeout: now required settings in the §8
+       go/no-go.
+     - CIC at 500M: "not linear, I/O-bound; rough estimate only".
+     - 1M results: added to §9 next to 100k (all phase rows, both swap holds,
+       verify, pgbench totals).
+     - Backfill rates: recomputed from 1M as 34,598 orders/s and 30,461 items/s.
+       The 500M timeline in §8 is about 14 h from the 1M rates against about 23
+       h from the 100k rates.
+     - Rollback: 3.159 ms at 1M, run by hand without load, from rollback_1M.txt.
+       That file was empty when I first looked and had content a few minutes
+       later.
+     - 55P03 check: no lock_timeout errors in any log of either run, so "0
+       retries" holds.
+  3. Links (§9): the 100k results now link
+     results/raw/demo/100000_20261210T103400Z/summary.csv, and the 1M results
+     link their own raw summary.csv.
+  4. Trimmed to 190 lines: I merged bullet lists, folded the WAL and bloat risks
+     into one row, and removed blank lines after headings. No facts were
+     dropped.
+
+  Two other new numbers from the 1M run:
+  - The swap held the lock for 16.776 ms including COMMIT, against 3.762 ms
+    before COMMIT.
+  - In the window after the swap, the lowest throughput was 88.5% of baseline.
+
+✻ Sautéed for 3m 4s · done 4:21 PM
+
+※ recap: You're finishing DESIGN.md for the bigint-to-UUID migration, and I've applied your review with the 1M results; the 1M backfill fell to 71% throughput, missing your 80% requirement. Next, decide whether to throttle the backfill and re-run 1M.
+
+❯ Two updates to DESIGN.md:                                                     
+  1) Add the throttled 1M attempt (results/raw/demo/1000000_20261210T104846Z/,  
+  run by Claude at my                                                           
+     request): BATCHES=2 (10k rows per CALL), BACKFILL_SLEEP=0.3 s, VACUUM      
+  after every CALL.                                                             
+     Result: 3,087,881 tx, 0 failed. 03a took 196.3 s (vs 28.9 s); its worst    
+  second was 4,932 tx/s =                                                       
+     70.3% of baseline min 7,015, no better than unthrottled (71.3%). Max       
+  latency rose to 164 ms                                                        
+     (03b 245 ms). The run didn't finish: the 480 s load ended during 03b, so   
+  03b's final 0 tx/s is the                                                     
+     load stopping, not a stall. Lesson: sleeping between chunks lowers the     
+  average rate but not the                                                      
+     per-second burst of each 5k-row batch, and VACUUMing the whole table after 
+  every chunk adds I/O.                                                         
+     A real throttle needs smaller batches with a pause per batch (or a target  
+  rows/s), VACUUM every N                                                       
+     chunks or autovacuum, and replica-lag feedback. Add it to §9 (a row + 3    
+  lines) and update §2, §8                                                      
+     and §10; the 80% requirement stays missed at 1M.                           
+  2) Who ran what (§9, §11): I ran the 100k run and the first 1M run myself;    
+  the rollback timing                                                           
+     (rollback_1M.txt) and the throttled 1M attempt were run by Claude in my    
+  planning session at my request.                                               
+     Keep it under 200 lines. No other files.                                   
+
+  Ran 2 shell commands (ctrl+o to expand)
+● Your numbers match the raw aggregate logs, with baseline at 7,015 tx/s and
+  03a's worst second at 4,932 tx/s. I'm making the edits next. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● I updated DESIGN.md with the throttled 1M attempt and who ran which run. It's
+  194 lines, and no other file changed.
+
+  Checked first: I recomputed your numbers from the raw aggregate logs, since
+  that run has no summary.csv, and they all match. Baseline min is 7,015 tx/s;
+  03a took 196.255 s with a worst second of 4,932 tx/s and max latency 164.0 ms;
+  03b peaked at 244.9 ms. There were 3,087,881 transactions, 0 failed, and no
+  lock_timeout errors.
+
+  Section: §2
+  Change: The throughput requirement cell now also shows the throttled
+    attempt: 4,932 / 7,015 = 70.3% ❌.
+  ────────────────────────────────────────
+  Section: §8
+  Change: When tx/s drops below 80% of baseline, the action is now "smaller
+    batches with a pause per batch (or a target rows/s), not a sleep between
+    chunks".
+  ────────────────────────────────────────
+  Section: §9
+  Change: Setup now says who ran what. The results table has a new row: "03a,
+    throttled 1M attempt". Three bullets after it cover the settings and
+    result, why the run didn't finish (the 0 tx/s at the end is the load
+    stopping, not a stall), and the lesson with what a real throttle needs.
+  ────────────────────────────────────────
+  Section: §10
+  Change: The throughput risk now covers both attempts (71% and 70%) and is
+    marked open, with the real-throttle steps as the mitigation.
+  ────────────────────────────────────────
+  Section: §11
+  Change: You ran the 100k run and the first 1M run; Claude ran the rollback
+    timing and the throttled attempt at your request, in your planning
+    session.
+
+  The §1 summary still mentions only the unthrottled 1M miss (71%). I left it
+  alone because you didn't list §1, but say if you want the throttled attempt
+  mentioned there too.
+
+✻ Baked for 35s · done 4:33 PM
