@@ -102,7 +102,7 @@ swap() {
 }
 
 # ---------------------------------------------------------------- setup
-log "run $RUN_ID: rows=$ROWS load=${LOAD_SECONDS}s batches=$BATCHES offset=${OFFSET}s"
+log "run $RUN_ID: rows=$ROWS load_seconds=$LOAD_SECONDS batches=$BATCHES backfill_sleep=${BACKFILL_SLEEP}s offset=${OFFSET}s"
 psql_q "SELECT 1" >/dev/null 2>&1 || die "db not reachable"
 "${EXEC[@]}" psql -U postgres -X -qc "DROP DATABASE IF EXISTS demo WITH (FORCE)" -c "CREATE DATABASE demo" </dev/null >>"$RAW/setup.log" 2>&1
 "${EXEC[@]}" psql -U postgres -d demo -X -v ON_ERROR_STOP=1 -v rows="$ROWS" -f /demo/seed.sql </dev/null >>"$RAW/setup.log" 2>&1 \

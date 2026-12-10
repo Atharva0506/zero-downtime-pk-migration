@@ -15,6 +15,30 @@ WHERE attrelid = 'order_items'::regclass AND attname = 'order_uuid' \gset
                  WHERE conrelid = 'order_items'::regclass AND conname = 'order_items_order_uuid_not_null') AS has_check \gset
   \if :has_check
   \else
+    -- Pre-check (D17, R7), same as 04, so this step doesn't depend on 04 building an index. The sync
+    -- trigger reads the parent's uuid with the transaction's snapshot: a REPEATABLE READ snapshot
+    -- older than the end of 3a would read NULL, and the CHECK below would then reject that insert.
+    -- Any snapshot under 5 s old postdates 3a. Read only, no table locks.
+    DO $$
+    DECLARE
+        blockers text;
+    BEGIN
+        SELECT string_agg(format('pid %s (%s, in transaction for %s): %s', pid, state,
+                                 date_trunc('second', now() - xact_start), left(query, 60)), '; ')
+        INTO blockers
+        FROM pg_stat_activity
+        WHERE backend_type = 'client backend'
+          AND datname = current_database()
+          AND pid <> pg_backend_pid()
+          AND now() - xact_start > interval '5 seconds'
+          AND (backend_xmin IS NOT NULL
+               OR state IN ('idle in transaction', 'idle in transaction (aborted)'));
+        IF blockers IS NOT NULL THEN
+            RAISE EXCEPTION '05b: sessions with old snapshots or idle transactions: %', blockers;
+        END IF;
+    END
+    $$;
+
     -- ACCESS EXCLUSIVE, so it waits for every open writer on order_items. A write transaction that
     -- spanned the end of 3a (R1) has therefore committed before the sweep below, and from here on no
     -- new NULL can be inserted. NOT VALID: no scan.
